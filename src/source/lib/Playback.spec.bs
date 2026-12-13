@@ -92,6 +92,32 @@ namespace tests
             m.assertFalse(Prairie.Playback.needsHlsBootstrap("direct"))
         end sub
 
+        @it("declares H.264 as 8-bit only so the server transcodes Hi10P")
+        sub _()
+            caps = ParseJson(Prairie.Playback.buildStartBody({ fileId: 9, profileId: "p1" })).client_capabilities
+            m.assertEqual(caps.video_decode.Count(), 1)
+            m.assertEqual(caps.video_decode[0].codec, "h264")
+            m.assertEqual(caps.video_decode[0].bit_depths, [8])
+            m.assertTrue(caps.video_decode[0].hardware)
+            hevcOnly = Prairie.Playback.buildClientCapabilities({
+                codecs_video: ["HEVC"],
+                codecs_audio: ["aac"],
+                containers: ["mp4"],
+                max_resolution: "1080p",
+                hdr: false
+            })
+            m.assertInvalid(hevcOnly.video_decode)
+            upper = Prairie.Playback.buildClientCapabilities({
+                codecs_video: ["H264"],
+                codecs_audio: ["aac"],
+                containers: ["mp4"],
+                max_resolution: "1080p",
+                hdr: false
+            })
+            m.assertEqual(upper.video_decode[0].codec, "h264")
+            m.assertFalse(Prairie.Playback.hasCodec(invalid, "h264"))
+        end sub
+
         @describe("stream helpers")
         @it("detects stream format and resume seconds")
         sub _()

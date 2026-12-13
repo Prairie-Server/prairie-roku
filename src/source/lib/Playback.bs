@@ -134,7 +134,7 @@ namespace Prairie.Playback
     end function
 
     function buildClientCapabilities(caps as object) as object
-        return {
+        result = {
             video_evidence: "declared",
             audio_evidence: "declared",
             codecs_video: caps.codecs_video,
@@ -150,6 +150,23 @@ namespace Prairie.Playback
                 dolby_vision_profiles: []
             }
         }
+        ' Roku hardware decoders take 8-bit H.264 only. Without this entry the
+        ' server treats a flat "h264" claim as covering High 10 (Hi10P) and
+        ' direct-plays it, which shows a green or corrupt picture.
+        if hasCodec(caps.codecs_video, "h264")
+            result.video_decode = [{ codec: "h264", bit_depths: [8], hardware: true }]
+        end if
+        return result
+    end function
+
+    function hasCodec(codecs as dynamic, name as string) as boolean
+        if type(codecs) <> "roArray" then return false
+        for each c in codecs
+            if type(c) = "roString" or type(c) = "String"
+                if LCase(c) = name then return true
+            end if
+        end for
+        return false
     end function
 
     function buildClientPlaybackContext() as object
