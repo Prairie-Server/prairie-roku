@@ -48,7 +48,7 @@
         <Label id="pageTitle" text="" color="0xF3EFE6FF" />
         <PrairieButton id="actionButton" compact="true" primary="true" icon="play" visible="false" />
 
-        <LayoutGroup id="chipRow" translation="[36, 117]" layoutDirection="horiz" vertAlignment="center" visible="false" />
+        <LayoutGroup id="chipRow" translation="[36, 117]" layoutDirection="horiz" vertAlignment="top" visible="false" />
 
         <Label id="summaryLabel" text="" translation="[36, 117]" width="1848" color="0x9AA3B2FF" />
         <Label id="errorLabel" text="" translation="[36, 117]" width="1848" color="0xE07070FF" />

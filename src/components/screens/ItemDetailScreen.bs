@@ -21,7 +21,7 @@ function episodesTop() as integer
 end function
 
 function episodeRowHeight() as integer
-    return 276
+    return 360
 end function
 
 sub init()
@@ -567,7 +567,11 @@ sub onEpisodes()
             if episode.content_id <> invalid
                 contentId = episode.content_id as string
             end if
-            node.addFields({ contentId: contentId, titleText: title })
+            overview = ""
+            if episode.overview <> invalid
+                overview = (episode.overview as string).trim()
+            end if
+            node.addFields({ contentId: contentId, titleText: title, overview: overview })
         end for
     end if
     m.episodeGrid.content = content

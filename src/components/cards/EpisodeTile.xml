@@ -2,9 +2,9 @@
 <!--
   MarkupGrid cell for a season's episodes, as on Tizen/webOS (_EpisodeCard in
   item_detail_screen.dart) at 1.5x: a 16:9 still with 18 px corners and no
-  card behind it, then "S01E02 · Title" and "Mar 4, 2024 · 42m".
+  card behind it, then "2. Title", "Mar 4, 2024 · 42m" and the description.
   Focus: scale 1.05, a white outline and a soft shadow.
-  itemContent: title, description (meta), hdPosterUrl.
+  itemContent: title, description (meta), overview, hdPosterUrl.
 -->
 <component name="EpisodeTile" extends="Group">
     <interface>
@@ -28,5 +28,6 @@
         </Group>
         <Label id="caption" color="0xF3EFE6FF" />
         <Label id="meta" color="0x9AA3B2FF" />
+        <Label id="overview" color="0x9AA3B2FF" wrap="true" maxLines="3" lineSpacing="3" />
     </children>
 </component>

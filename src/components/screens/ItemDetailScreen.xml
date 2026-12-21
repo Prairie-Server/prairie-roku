@@ -101,7 +101,7 @@
                 id="episodeGrid"
                 translation="[36, 843]"
                 itemComponentName="EpisodeTile"
-                itemSize="[360, 276]"
+                itemSize="[360, 360]"
                 itemSpacing="[21, 30]"
                 numColumns="5"
                 numRows="2"

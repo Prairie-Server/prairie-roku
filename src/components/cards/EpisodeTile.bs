@@ -8,6 +8,8 @@ sub init()
     m.outline = m.top.findNode("outline")
     m.caption = m.top.findNode("caption")
     m.meta = m.top.findNode("meta")
+    m.overview = m.top.findNode("overview")
+    m.overview.font = prairieFont(17)
     m.caption.font = prairieFont(20)
     m.meta.font = prairieFont(18)
     m.still.observeField("loadStatus", "onStillStatus")
@@ -20,6 +22,11 @@ sub onItemContent()
     end if
     m.caption.text = content.title
     m.meta.text = content.description
+    overview = ""
+    if content.overview <> invalid
+        overview = content.overview
+    end if
+    m.overview.text = overview
     url = ""
     if content.hdPosterUrl <> invalid
         url = content.hdPosterUrl
@@ -54,6 +61,8 @@ sub onLayout()
     m.caption.width = width
     m.meta.translation = [0, stillHeight + 39]
     m.meta.width = width
+    m.overview.translation = [0, stillHeight + 70]
+    m.overview.width = width
 end sub
 
 sub onFocusChange()
