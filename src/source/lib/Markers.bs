@@ -169,11 +169,13 @@ namespace Prairie.Markers
 
     function skipLabel(kind as string) as string
         if kind = "intro"
-            return "Skip intro"
+            return "Skip Intro"
         else if kind = "recap"
-            return "Skip recap"
+            return "Skip Recap"
+        else if kind = "preview"
+            return "Skip Preview"
         end if
-        return "Skip credits"
+        return "Skip Credits"
     end function
 
     ' Where a skip lands: the end of its own range, kept inside the file.

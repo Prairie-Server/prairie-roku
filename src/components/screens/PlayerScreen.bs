@@ -95,15 +95,12 @@ sub init()
     m.upNextTitle.color = colors.ink
 
     m.skipGroup = m.top.findNode("skipGroup")
-    m.skipLabel = m.top.findNode("skipLabel")
-    m.skipEdge = m.top.findNode("skipEdge")
     m.qualityPill = m.top.findNode("qualityPill")
     m.qualityPillLabel = m.top.findNode("qualityPillLabel")
     m.spinner = m.top.findNode("spinner")
     m.spinnerTimer = m.top.findNode("spinnerTimer")
     m.stallTimer = m.top.findNode("stallTimer")
     m.qualityPillTimer = m.top.findNode("qualityPillTimer")
-    m.skipBg = m.top.findNode("skipBg")
     m.qualityPillLabel.color = colors.ink
     createPickerRows()
     paintOverlayText()
@@ -190,7 +187,6 @@ sub init()
     m.noticeTimer.observeField("fire", "onNoticeHide")
 
     refreshControlRow()
-    paintSkipFocus()
 end sub
 
 ' ---- Overlay chrome (player_controls.dart x 1.5) ---------------------------
@@ -205,7 +201,6 @@ sub paintOverlayText()
     m.seekTimeLabel.font = prairieFont(21)
     m.statsLabel.font = prairieFont(18)
     m.pickerTitle.font = prairieDisplayFont(33)
-    m.skipLabel.font = prairieFont(24)
     m.qualityPillLabel.font = prairieFont(20)
     m.noticeLabel.font = prairieFont(21)
     m.sleepChipLabel.font = prairieFont(21)
@@ -296,7 +291,6 @@ sub applyFocus()
         m.keyCatcher.setFocus(true)
     end if
     paintSeekFocus()
-    paintSkipFocus()
 end sub
 
 ' "upnext", "skip" or "" (Up Next wins over the skip pill).
@@ -319,8 +313,6 @@ sub onOverlayShown()
         applyFocus()
     else if not controlsShown() and m.zone <> "picker"
         focusIdleOrOverlay()
-    else
-        paintSkipFocus()
     end if
 end sub
 
@@ -646,35 +638,12 @@ sub refreshSkip()
         end if
         return
     end if
-    m.skipLabel.text = Prairie.Markers.skipLabel(segment.kind as string) + "  ·  OK"
-    ' A stadium as wide as its label (36 px padding).
-    m.skipLabel.width = 0
-    pillWidth = m.skipLabel.boundingRect().width + 72
-    m.skipLabel.width = pillWidth
-    m.skipBg.width = pillWidth
-    m.skipEdge.width = pillWidth
-    m.skipGroup.translation = [1866 - pillWidth, 666]
+    m.skipGroup.text = Prairie.Markers.skipLabel(segment.kind as string)
+    m.skipGroup.translation = [1866 - m.skipGroup.width, 666]
     wasVisible = m.skipGroup.visible
     m.skipGroup.visible = true
     if not wasVisible
         onOverlayShown()
-    end if
-    paintSkipFocus()
-end sub
-
-' Focused, the pill is light with dark text; otherwise dark glass.
-sub paintSkipFocus()
-    if m.zone = "overlay" and overlayKind() = "skip"
-        m.skipBg.blendColor = m.colors.ink
-        m.skipBg.opacity = 1
-        m.skipEdge.opacity = 0
-        m.skipLabel.color = m.colors.bg
-    else
-        m.skipBg.blendColor = "0x0A0C10FF"
-        m.skipBg.opacity = 0.8
-        m.skipEdge.blendColor = m.colors.ink
-        m.skipEdge.opacity = 0.35
-        m.skipLabel.color = m.colors.ink
     end if
 end sub
 

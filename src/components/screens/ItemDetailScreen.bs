@@ -21,7 +21,7 @@ function episodesTop() as integer
 end function
 
 function episodeRowHeight() as integer
-    return 360
+    return 390
 end function
 
 sub init()
@@ -752,7 +752,7 @@ sub layoutSections()
                 rows = 2
             end if
             m.episodeGrid.numRows = rows
-            y = episodesTop() + rows * episodeRowHeight() + (rows - 1) * 30 + 60
+            y = episodesTop() + rows * episodeRowHeight() + 30
         end if
     end if
     m.railsY = -1

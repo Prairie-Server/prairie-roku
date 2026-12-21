@@ -40,10 +40,14 @@ sub onStillStatus()
 end sub
 
 sub onLayout()
-    width = m.top.width
+    ' 12 px of room on every side of the cell so the focused still's growth
+    ' and outline aren't clipped (the grid sits 12 px up and left).
+    inset = 12
+    width = m.top.width - inset * 2
     if width <= 0
         return
     end if
+    m.lift.translation = [inset, inset]
     stillHeight = Int(width * 9 / 16)
     m.lift.scaleRotateCenter = [width / 2, stillHeight / 2]
     m.shadow.translation = [-64, -64 + 18]
@@ -57,11 +61,11 @@ sub onLayout()
     m.still.width = width
     m.still.height = stillHeight
     m.fallbackIcon.translation = [Int((width - 42) / 2), Int((stillHeight - 42) / 2)]
-    m.caption.translation = [0, stillHeight + 9]
+    m.caption.translation = [inset, inset + stillHeight + 9]
     m.caption.width = width
-    m.meta.translation = [0, stillHeight + 39]
+    m.meta.translation = [inset, inset + stillHeight + 39]
     m.meta.width = width
-    m.overview.translation = [0, stillHeight + 70]
+    m.overview.translation = [inset, inset + stillHeight + 70]
     m.overview.width = width
 end sub
 

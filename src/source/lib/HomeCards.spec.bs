@@ -29,6 +29,12 @@ namespace tests
         end sub
 
         @describe("progress")
+        @it("keeps a subtitle the caller already worded")
+        sub _()
+            m.assertEqual(Prairie.HomeCards.subtitle({ card_subtitle: "Processing", year: 1995 }), "Processing")
+            m.assertEqual(Prairie.HomeCards.subtitle({ card_subtitle: "", year: 1995 }), "1995")
+        end sub
+
         @it("reports time left and the watched fraction")
         sub _()
             item = { duration_seconds: 7200, position_seconds: 3300 }

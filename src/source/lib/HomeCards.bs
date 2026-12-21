@@ -47,6 +47,10 @@ namespace Prairie.HomeCards
     ' Poster subtitle: "Series · S1E2" for episodes, else "2024 · IMDb 7.8",
     ' else the type. (Sora has no star glyph, so the rating says IMDb.)
     function subtitle(item as object) as string
+        given = textField(item, "card_subtitle")
+        if given.len() > 0
+            return given
+        end if
         seriesTitle = textField(item, "series_title")
         code = episodeCode(item)
         if seriesTitle.len() > 0 and code.len() > 0

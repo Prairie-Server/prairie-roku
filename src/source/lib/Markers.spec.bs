@@ -102,9 +102,10 @@ namespace tests
         @describe("labels and targets")
         @it("labels each kind and clamps the skip to the duration")
         sub _()
-            m.assertEqual(Prairie.Markers.skipLabel("intro"), "Skip intro")
-            m.assertEqual(Prairie.Markers.skipLabel("recap"), "Skip recap")
-            m.assertEqual(Prairie.Markers.skipLabel("credits"), "Skip credits")
+            m.assertEqual(Prairie.Markers.skipLabel("intro"), "Skip Intro")
+            m.assertEqual(Prairie.Markers.skipLabel("recap"), "Skip Recap")
+            m.assertEqual(Prairie.Markers.skipLabel("credits"), "Skip Credits")
+            m.assertEqual(Prairie.Markers.skipLabel("preview"), "Skip Preview")
             seg = { kind: "credits", start: 2400.0, "end": 2460.0 }
             m.assertEqual(Prairie.Markers.skipTarget(seg, 2450), 2450.0)
             m.assertEqual(Prairie.Markers.skipTarget(seg, 3000), 2460.0)

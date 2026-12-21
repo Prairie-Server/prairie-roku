@@ -99,10 +99,10 @@
 
             <MarkupGrid
                 id="episodeGrid"
-                translation="[36, 843]"
+                translation="[24, 831]"
                 itemComponentName="EpisodeTile"
-                itemSize="[360, 360]"
-                itemSpacing="[21, 30]"
+                itemSize="[374, 390]"
+                itemSpacing="[0, 0]"
                 numColumns="5"
                 numRows="2"
                 drawFocusFeedback="false"

@@ -160,19 +160,7 @@
         />
 
         <!-- Skip intro / recap / credits (one per marker occurrence); OK skips -->
-        <Group id="skipGroup" visible="false" focusable="true" translation="[1500, 666]">
-            <Poster id="skipBg" uri="pkg:/images/ui/fill-r24.9.png" width="366" height="72" blendColor="0xF3EFE6FF" />
-            <Poster id="skipEdge" uri="pkg:/images/ui/outline-r24.9.png" width="366" height="72" blendColor="0xF3EFE6FF" opacity="0" />
-            <Label
-                id="skipLabel"
-                text=""
-                width="366"
-                height="72"
-                horizAlign="center"
-                vertAlign="center"
-                color="0x141820FF"
-            />
-        </Group>
+        <PrairieButton id="skipGroup" icon="skip-forward" primary="true" visible="false" translation="[1500, 666]" />
 
         <!-- Up Next (player_controls.dart PlayerUpNextCard) -->
         <Group id="upNextCard" visible="false">

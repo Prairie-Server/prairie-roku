@@ -29,6 +29,15 @@ namespace Prairie.Requests
         return "/api/v2/requests"
     end function
 
+    ' The viewer's own requests, newest first.
+    function minePath(limit = 20 as integer) as string
+        return "/api/v2/requests/mine?limit=" + limit.toStr()
+    end function
+
+    function cancelPath(requestId as string) as string
+        return "/api/v2/requests/" + requestId.encodeUriComponent() + "/cancel"
+    end function
+
     ' Requests are on for this viewer when the server enables them and the
     ' viewer may request. Anything unreadable counts as off.
     function enabledFromStatus(data as dynamic) as boolean
@@ -95,8 +104,29 @@ namespace Prairie.Requests
         return false
     end function
 
-    ' The card label for a title's request state: "In Library", "Requested",
-    ' "Request" or "" (not requestable).
+    ' The words for a request's state (requestStateLabel on Tizen/webOS).
+    function requestStateText(state as dynamic) as string
+        labels = {
+            pending: "Pending",
+            approved: "Approved",
+            processing: "Processing",
+            partially_available: "Partly available",
+            available: "Available",
+            declined: "Declined",
+            cancelled: "Cancelled",
+            failed: "Failed"
+        }
+        if state <> invalid
+            label = labels[LCase(state as string)]
+            if label <> invalid
+                return label
+            end if
+        end if
+        return "Requested"
+    end function
+
+    ' The card label for a title's request state: "In Library", the active
+    ' request's state, "Request" or "" (not requestable).
     function stateLabel(result as object) as string
         if isInLibrary(result)
             return "In Library"
@@ -104,10 +134,10 @@ namespace Prairie.Requests
         req = result.request
         if type(req) = "roAssociativeArray"
             if req.request_id <> invalid and (req.request_id as string).len() > 0
-                return "Requested"
+                return requestStateText(req.state)
             end if
             if req.requested_by_viewer = true
-                return "Requested"
+                return requestStateText(req.state)
             end if
             if req.requestable = false
                 return ""
@@ -149,6 +179,14 @@ namespace Prairie.Requests
         if req.reason <> invalid
             reason = req.reason as string
         end if
+        requestId = ""
+        if req.request_id <> invalid
+            requestId = req.request_id as string
+        end if
+        requestState = ""
+        if req.state <> invalid
+            requestState = LCase(req.state as string)
+        end if
         imdbId = ""
         if result.imdb_id <> invalid
             imdbId = result.imdb_id as string
@@ -165,6 +203,8 @@ namespace Prairie.Requests
             inLibrary: isInLibrary(result),
             libraryContentId: libraryId,
             state: stateLabel(result),
+            requestId: requestId,
+            requestState: requestState,
             requestable: req.requestable <> false,
             following: req.following = true,
             requestedByViewer: req.requested_by_viewer = true,
@@ -191,6 +231,61 @@ namespace Prairie.Requests
             end if
         end for
         return cards
+    end function
+
+    ' Cards for GET requests/mine, newest first; a title requested more than
+    ' once shows its latest request.
+    function mineCards(data as dynamic) as object
+        results = []
+        if data = invalid or type(data) <> "roAssociativeArray" or type(data.items) <> "roArray"
+            return results
+        end if
+        for each item in data.items
+            if type(item) = "roAssociativeArray" and item.id <> invalid
+                availability = "missing"
+                if item.state <> invalid and LCase(item.state as string) = "available"
+                    availability = "available"
+                end if
+                results.push({
+                    tmdb_id: item.tmdb_id,
+                    tvdb_id: item.tvdb_id,
+                    imdb_id: item.imdb_id,
+                    media_type: item.media_type,
+                    title: item.title,
+                    year: item.year,
+                    overview: item.overview,
+                    poster_path: item.poster_path,
+                    backdrop_path: item.backdrop_path,
+                    availability: availability,
+                    library_content_id: item.library_content_id,
+                    request: { request_id: item.id, state: item.state, requestable: false, requested_by_viewer: true, following: true }
+                })
+            end if
+        end for
+        return cardsFrom(results)
+    end function
+
+    ' The viewer may withdraw their own request until it is approved.
+    function canCancel(entry as object) as boolean
+        return entry.requestedByViewer and entry.requestId.len() > 0 and entry.requestState = "pending" and not entry.inLibrary
+    end function
+
+    ' The entry after a create or cancel answered with its MediaRequest.
+    function applyRequest(entry as object, data as dynamic, fallbackState as string) as object
+        state = fallbackState
+        if data <> invalid and type(data) = "roAssociativeArray"
+            if data.state <> invalid
+                state = LCase(data.state as string)
+            end if
+            if data.id <> invalid
+                entry.requestId = data.id as string
+            end if
+        end if
+        entry.requestState = state
+        entry.state = requestStateText(state)
+        entry.requestedByViewer = true
+        entry.requestable = false
+        return entry
     end function
 
     ' Rows the hub draws. A server with row_order lists every row in that
@@ -339,7 +434,7 @@ namespace Prairie.Requests
         else if entry.state = "Request"
             list.push({ id: "request", label: "Request" })
         end if
-        list.push({ id: "cancel", label: "Cancel" })
+        list.push({ id: "cancel", label: "Close" })
         return list
     end function
 
@@ -372,6 +467,13 @@ namespace Prairie.Requests
             parts.push(entry.state)
         end if
         text = parts.join(" · ")
+        if not entry.inLibrary
+            if entry.requestedByViewer
+                text = text + chr(10) + "You requested this title."
+            else if entry.requestId.len() > 0
+                text = text + chr(10) + "Someone has already requested this title."
+            end if
+        end if
         if entry.overview.len() > 0
             text = text + chr(10) + chr(10) + entry.overview
         end if
@@ -390,16 +492,20 @@ namespace Prairie.Requests
         return title + " was requested."
     end function
 
-    ' A card's caption: year and request state.
+    ' A card's line under the title: the request's state when there is one,
+    ' else the year and kind (requestTitleCaption on Tizen/webOS).
     function cardCaption(entry as object) as string
-        parts = []
+        if entry.state.len() > 0 and entry.state <> "Request"
+            return entry.state
+        end if
+        kind = "Movie"
+        if entry.mediaType = "series"
+            kind = "Series"
+        end if
         if entry.year > 0
-            parts.push(entry.year.toStr())
+            return entry.year.toStr() + " · " + kind
         end if
-        if entry.state.len() > 0
-            parts.push(entry.state)
-        end if
-        return parts.join(" · ")
+        return kind
     end function
 
     ' The id a request card carries on screen: "request:{media type}:{tmdb id}".
@@ -411,14 +517,9 @@ namespace Prairie.Requests
         return contentId <> invalid and (contentId as string).left(8) = "request:"
     end function
 
-    ' A poster card { content_id, title, poster_url, watched } for a title;
-    ' the title names a state other than Request.
+    ' A poster card { content_id, title, card_subtitle, poster_url, watched }.
     function screenItem(entry as object) as object
-        title = entry.title
-        if entry.state.len() > 0 and entry.state <> "Request"
-            title = title + " · " + entry.state
-        end if
-        return { content_id: cardId(entry), title: title, poster_url: entry.posterUrl, watched: false }
+        return { content_id: cardId(entry), title: entry.title, card_subtitle: cardCaption(entry), poster_url: entry.posterUrl, watched: false }
     end function
 
     function screenItems(entries as object) as object
