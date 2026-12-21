@@ -1,0 +1,71 @@
+' Shadow 9-patch padding (build-ui-art.mjs PAD), as on HomeCard.
+function tileShadowPad() as integer
+    return 64
+end function
+
+sub init()
+    m.lift = m.top.findNode("lift")
+    m.shadow = m.top.findNode("shadow")
+    m.fill = m.top.findNode("fill")
+    m.glyph = m.top.findNode("glyph")
+    m.name = m.top.findNode("name")
+    m.outline = m.top.findNode("outline")
+    m.name.font = prairieDisplayFont(27)
+end sub
+
+sub onItemContent()
+    content = m.top.itemContent
+    if content = invalid
+        return
+    end if
+    title = ""
+    if content.title <> invalid
+        title = content.title
+    end if
+    m.name.text = title
+    icon = "film"
+    if content.hasField("icon") and content.icon <> invalid and (content.icon as string).len() > 0
+        icon = content.icon
+    end if
+    m.glyph.uri = "pkg:/images/icons/" + icon + ".png"
+    onLayout()
+end sub
+
+' The icon, a 12 px gap and the name, centred as one column.
+sub onLayout()
+    width = m.top.width
+    height = m.top.height
+    if width <= 0 or height <= 0
+        return
+    end if
+    ' 12 px of room in the cell (the list sits 12 px left, rows 24 taller)
+    ' so the focused tile's growth and outline aren't clipped.
+    m.lift.translation = [12, 12]
+    m.lift.scaleRotateCenter = [width / 2, height / 2]
+    pad = tileShadowPad()
+    m.shadow.translation = [-pad, -pad + 18]
+    m.shadow.width = width + pad * 2
+    m.shadow.height = height + pad * 2
+    m.fill.width = width
+    m.fill.height = height
+    m.outline.width = width
+    m.outline.height = height
+    nameHeight = 39
+    top = Int((height - (42 + 12 + nameHeight)) / 2)
+    m.glyph.translation = [Int((width - 42) / 2), top]
+    m.name.translation = [18, top + 54]
+    m.name.width = width - 36
+    m.name.height = nameHeight
+    onFocusChange()
+end sub
+
+sub onFocusChange()
+    amount = 0.0
+    if m.top.rowListHasFocus
+        amount = m.top.focusPercent * m.top.rowFocusPercent
+    end if
+    scale = 1 + 0.05 * amount
+    m.lift.scale = [scale, scale]
+    m.outline.opacity = 0.9 * amount
+    m.shadow.opacity = amount
+end sub

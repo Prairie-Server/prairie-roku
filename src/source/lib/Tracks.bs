@@ -1,0 +1,159 @@
+namespace Prairie.Tracks
+
+    ' Track languages for the player's pickers, as on Tizen/webOS
+    ' (lib/language_labels.dart, player/track_choice.dart): "eng", "en",
+    ' "en-US" and "English" all name English.
+
+    function languageNames() as object
+        return {
+            en: "English", es: "Spanish", fr: "French", de: "German", it: "Italian",
+            pt: "Portuguese", ja: "Japanese", ko: "Korean", zh: "Chinese", nl: "Dutch",
+            pl: "Polish", ru: "Russian", sv: "Swedish", no: "Norwegian", nb: "Norwegian",
+            nn: "Norwegian", da: "Danish", fi: "Finnish", ar: "Arabic", hi: "Hindi",
+            cs: "Czech", el: "Greek", he: "Hebrew", hu: "Hungarian", ro: "Romanian",
+            tr: "Turkish", th: "Thai", vi: "Vietnamese", uk: "Ukrainian",
+            eng: "English", spa: "Spanish", fra: "French", fre: "French", deu: "German",
+            ger: "German", ita: "Italian", por: "Portuguese", jpn: "Japanese", kor: "Korean",
+            chi: "Chinese", zho: "Chinese", nld: "Dutch", dut: "Dutch", pol: "Polish",
+            rus: "Russian", swe: "Swedish", nor: "Norwegian", dan: "Danish", fin: "Finnish",
+            ara: "Arabic", hin: "Hindi", ces: "Czech", cze: "Czech", ell: "Greek",
+            gre: "Greek", heb: "Hebrew", hun: "Hungarian", ron: "Romanian", rum: "Romanian",
+            tur: "Turkish", tha: "Thai", vie: "Vietnamese", ukr: "Ukrainian", und: "Unknown"
+        }
+    end function
+
+    ' "en-US" / "en_US" -> "en", lower case.
+    function lookupKey(raw as string) as string
+        lower = LCase(raw.trim())
+        dash = lower.instr("-")
+        if dash > 0
+            return lower.left(dash)
+        end if
+        underscore = lower.instr("_")
+        if underscore > 0
+            return lower.left(underscore)
+        end if
+        return lower
+    end function
+
+    ' A codec or format name standing where the language belongs
+    ' ("hdmv_pgs_subtitle", "S_HDMV/PGS").
+    function looksLikeCodec(raw as string) as boolean
+        if raw.instr("/") >= 0
+            return true
+        end if
+        lower = LCase(raw)
+        for each marker in ["pgs", "vobsub", "dvbsub", "hdmv", "subtitle", "subrip"]
+            if lower.instr(marker) >= 0 and raw.instr(" ") < 0
+                return true
+            end if
+        end for
+        return false
+    end function
+
+    function isLetters(text as string) as boolean
+        lower = LCase(text)
+        for i = 0 to lower.len() - 1
+            code = Asc(lower.mid(i, 1))
+            if code < 97 or code > 122
+                return false
+            end if
+        end for
+        return lower.len() > 0
+    end function
+
+    ' A display name for a track language: "eng" -> "English"; free text is
+    ' title-cased; unknown codes and codec names are "Unknown".
+    function humanizeLanguage(raw as dynamic) as string
+        if type(raw) <> "roString" and type(raw) <> "String"
+            return "Unknown"
+        end if
+        text = (raw as string).trim()
+        if text.len() = 0
+            return "Unknown"
+        end if
+        names = languageNames()
+        key = lookupKey(text)
+        if names.doesExist(key)
+            return names[key]
+        end if
+        if looksLikeCodec(text)
+            return "Unknown"
+        end if
+        if text.len() <= 3 and isLetters(text)
+            return "Unknown"
+        end if
+        words = []
+        for each word in text.split(" ")
+            if word.len() > 0
+                words.push(UCase(word.left(1)) + LCase(word.mid(1)))
+            end if
+        end for
+        return words.join(" ")
+    end function
+
+    ' Whether two track language strings name the same language; empty
+    ' never matches.
+    function sameLanguage(a as dynamic, b as dynamic) as boolean
+        x = ""
+        y = ""
+        if type(a) = "roString" or type(a) = "String"
+            x = LCase((a as string).trim())
+        end if
+        if type(b) = "roString" or type(b) = "String"
+            y = LCase((b as string).trim())
+        end if
+        if x.len() = 0 or y.len() = 0
+            return false
+        end if
+        if x = y
+            return true
+        end if
+        named = humanizeLanguage(x)
+        return named <> "Unknown" and named = humanizeLanguage(y)
+    end function
+
+    ' A picker row for one of the Video node's availableSubtitleTracks
+    ' ({Language, TrackName, Description}): the language's name, with a
+    ' differing description after it; "Subtitle N" without a language.
+    function subtitleLabel(track as dynamic, index as integer) as string
+        fallback = "Subtitle " + (index + 1).toStr()
+        if type(track) <> "roAssociativeArray"
+            return fallback
+        end if
+        name = humanizeLanguage(track.Language)
+        description = ""
+        if type(track.Description) = "roString" or type(track.Description) = "String"
+            description = (track.Description as string).trim()
+        end if
+        if name = "Unknown"
+            if description.len() > 0 and not looksLikeCodec(description)
+                return description
+            end if
+            return fallback
+        end if
+        if description.len() > 0 and LCase(description) <> LCase(name) and not sameLanguage(description, name) and not looksLikeCodec(description)
+            ' "English [CC]" already names the language.
+            if LCase(description).left(name.len() + 1) = LCase(name) + " "
+                return description
+            end if
+            return name + " · " + description
+        end if
+        return name
+    end function
+
+    ' The first track in language (loosely matched), else -1.
+    function matchSubtitleTrack(tracks as dynamic, language as string) as integer
+        if type(tracks) <> "roArray" or language.trim().len() = 0
+            return -1
+        end if
+        for i = 0 to tracks.count() - 1
+            track = tracks[i]
+            if type(track) = "roAssociativeArray" and sameLanguage(track.Language, language)
+                return i
+            end if
+        end for
+        return -1
+    end function
+
+end namespace

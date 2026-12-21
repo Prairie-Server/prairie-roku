@@ -1,165 +1,502 @@
 import "pkg:/source/lib/Theme.bs"
 import "pkg:/source/lib/ArtworkUrl.bs"
+import "pkg:/source/lib/HomeCards.bs"
 import "pkg:/source/lib/WatchedState.bs"
 
+' Grid geometry (PosterGrid in poster_card.dart x 1.5): 7 columns of
+' 240 x 462 cards with 24 / 30 px gaps, centred (x 48).
+function gridColumns() as integer
+    return 7
+end function
+
+' The grid's top: under the chips and summary line on a library, else
+' under the app bar and the status line.
+function gridTop() as integer
+    if m.kind = "library"
+        return 264
+    end if
+    return 186
+end function
+
+' Load more: 72 px tall, 36 px above the bottom edge; the grid stops 24 px
+' above it.
+function moreButtonTop() as integer
+    return 972
+end function
+
+' Library sort options (LIBRARY_SORT_OPTIONS in library_browse_screen.dart).
+function sortOptions() as object
+    return [
+        { key: "title", label: "Title", order: "asc" },
+        { key: "date_added", label: "Date Added", order: "desc" },
+        { key: "release_date", label: "Release Date", order: "desc" },
+        { key: "year", label: "Year", order: "desc" },
+        { key: "rating_imdb", label: "IMDb Rating", order: "desc" }
+    ]
+end function
+
 sub init()
-    colors = Prairie.Theme.colors()
-    m.top.findNode("backdrop").color = colors.bg
-    m.eyebrowLabel = m.top.findNode("eyebrowLabel")
-    m.title = m.top.findNode("title")
+    m.backButton = m.top.findNode("backButton")
+    m.pageTitle = m.top.findNode("pageTitle")
+    m.actionButton = m.top.findNode("actionButton")
+    m.chipRow = m.top.findNode("chipRow")
+    m.summaryLabel = m.top.findNode("summaryLabel")
     m.errorLabel = m.top.findNode("errorLabel")
     m.statusLabel = m.top.findNode("statusLabel")
+    m.gridClip = m.top.findNode("gridClip")
     m.grid = m.top.findNode("grid")
-    m.moreBg = m.top.findNode("moreBg")
-    m.moreLabel = m.top.findNode("moreLabel")
-    m.actionBg = m.top.findNode("actionBg")
-    m.actionLabel = m.top.findNode("actionLabel")
+    m.moreButton = m.top.findNode("moreButton")
 
-    m.eyebrowLabel.color = colors.amber
-    m.title.color = colors.ink
-    m.errorLabel.color = colors.danger
-    m.statusLabel.color = colors.muted
-    m.moreBg.color = colors.amber
-    m.moreLabel.color = colors.bg
-    m.actionLabel.color = colors.bg
+    m.summaryLabel.font = prairieFont(21)
+    m.errorLabel.font = prairieFont(21)
+    m.statusLabel.font = prairieFont(21)
+    layoutAppBar(m.backButton, m.pageTitle)
 
-    m.top.observeField("eyebrow", "onEyebrow")
+    m.kind = "library"
+    m.chips = []
+    m.chipIndex = 0
+    m.sortIndex = 0
+    m.renderedCount = 0
+    m.firstId = ""
+    m.jumpTo = invalid
+    m.rebuild = false
+
+    m.top.observeField("eyebrow", "onKind")
+    m.top.observeField("libraryType", "onKind")
     m.top.observeField("titleText", "onTitleText")
     m.top.observeField("items", "onItems")
+    m.top.observeField("total", "onStatus")
     m.top.observeField("hasMore", "onHasMore")
     m.top.observeField("busy", "onBusy")
-    m.top.observeField("errorText", "onErrorText")
+    m.top.observeField("errorText", "onStatus")
     m.top.observeField("actionText", "onActionText")
     m.grid.observeField("rowItemSelected", "onItemSelected")
+    onKind()
 end sub
 
-sub onEyebrow()
-    m.eyebrowLabel.text = UCase(m.top.eyebrow)
+' ------------------------------------------------------------ page kind ----
+
+' library | tab | section | collection | boxset | requestsRow | brand
+function kindFromEyebrow(eyebrow as string) as string
+    if eyebrow = "Library"
+        return "library"
+    else if eyebrow = "Collection"
+        return "collection"
+    else if eyebrow = "Home"
+        return "section"
+    else if eyebrow = "Browse"
+        return "tab"
+    else if eyebrow.left(7) = "Box Set"
+        return "boxset"
+    else if eyebrow = "Requests"
+        return "requestsRow"
+    else if eyebrow.left(8) = "Requests"
+        return "brand"
+    end if
+    return "tab"
+end function
+
+function isSeriesLibrary() as boolean
+    kind = LCase(m.top.libraryType.trim())
+    return kind = "series" or kind = "show" or kind = "tv"
+end function
+
+sub onKind()
+    m.kind = kindFromEyebrow(m.top.eyebrow)
+    buildChips()
+    layoutPage()
+    onStatus()
 end sub
 
 sub onTitleText()
-    m.title.text = m.top.titleText
+    m.pageTitle.text = m.top.titleText
 end sub
 
-sub onErrorText()
-    m.errorLabel.text = m.top.errorText
+' ---------------------------------------------------------------- chips ----
+
+' Sort chips, then (series libraries) a divider and Series / Episodes.
+sub buildChips()
+    while m.chipRow.getChildCount() > 0
+        m.chipRow.removeChildIndex(0)
+    end while
+    m.chips = []
+    if m.kind <> "library"
+        m.chipRow.visible = false
+        return
+    end if
+    spacings = []
+    options = sortOptions()
+    for i = 0 to options.count() - 1
+        addChip("sort", options[i].key, options[i].label)
+        spacings.push(12)
+    end for
+    if isSeriesLibrary()
+        if m.top.typeFilter.len() = 0
+            m.top.typeFilter = "series"
+        end if
+        divider = m.chipRow.createChild("Rectangle")
+        divider.width = 2
+        divider.height = 36
+        divider.color = "0xF3EFE624"
+        spacings[spacings.count() - 1] = 18
+        spacings.push(18)
+        addChip("type", "series", "Series")
+        spacings.push(12)
+        addChip("type", "episode", "Episodes")
+    end if
+    m.chipRow.itemSpacings = spacings
+    m.chipRow.visible = true
+    if m.chipIndex >= m.chips.count()
+        m.chipIndex = 0
+    end if
+    paintChips()
 end sub
 
-sub onBusy()
+sub addChip(group as string, value as string, label as string)
+    button = m.chipRow.createChild("PrairieButton")
+    button.compact = true
+    button.text = label
+    m.chips.push({ group: group, value: value, label: label, button: button })
+end sub
+
+sub paintChips()
+    options = sortOptions()
+    for each chip in m.chips
+        if chip.group = "sort"
+            chip.button.selected = chip.value = options[m.sortIndex].key
+        else
+            chip.button.selected = chip.value = m.top.typeFilter
+        end if
+    end for
+end sub
+
+sub focusChip(index as integer)
+    if index < 0 or index >= m.chips.count()
+        return
+    end if
+    m.chipIndex = index
+    m.chips[index].button.setFocus(true)
+end sub
+
+function chipsHaveFocus() as boolean
+    return m.chips.count() > 0 and m.chipRow.isInFocusChain()
+end function
+
+' A chip picks the sort (or the series type) and asks for the first page
+' again.
+sub activateChip()
+    ' One read at a time: a chip waits for the current page.
     if m.top.busy
+        return
+    end if
+    chip = m.chips[m.chipIndex]
+    if chip.group = "sort"
+        options = sortOptions()
+        for i = 0 to options.count() - 1
+            if options[i].key = chip.value
+                if i = m.sortIndex
+                    return
+                end if
+                m.sortIndex = i
+                m.top.sortKey = options[i].key
+                m.top.sortOrder = options[i].order
+            end if
+        end for
+    else
+        if chip.value = m.top.typeFilter
+            return
+        end if
+        m.top.typeFilter = chip.value
+    end if
+    paintChips()
+    ' The next items are a new first page, not more of this one.
+    m.rebuild = true
+    m.top.queryChanged = true
+end sub
+
+' --------------------------------------------------------------- layout ----
+
+sub layoutPage()
+    statusTop = 117
+    if m.kind = "library"
+        statusTop = 192
+    end if
+    m.summaryLabel.translation = [36, statusTop]
+    m.errorLabel.translation = [36, statusTop]
+    top = gridTop()
+    m.grid.translation = [36, top]
+    clipTop = top - 16
+    bottom = 1080
+    if m.moreButton.visible
+        bottom = moreButtonTop() - 24
+    end if
+    m.gridClip.clippingRect = [0, clipTop, 1920, bottom - clipTop]
+    m.moreButton.translation = [Int((1920 - m.moreButton.width) / 2), moreButtonTop()]
+    m.actionButton.translation = [1884 - m.actionButton.width, 36]
+end sub
+
+' ---------------------------------------------------------------- state ----
+
+function hasItems() as boolean
+    return m.grid.content <> invalid and m.grid.content.getChildCount() > 0
+end function
+
+function plural(count as integer, word as string) as string
+    if count = 1
+        return count.toStr() + " " + word
+    end if
+    return count.toStr() + " " + word + "s"
+end function
+
+function itemCount() as integer
+    if type(m.top.items) = "roArray"
+        return m.top.items.count()
+    end if
+    return 0
+end function
+
+function emptyText() as string
+    texts = {
+        library: "No titles in this library yet.",
+        tab: "No titles in this library yet.",
+        section: "This row is empty.",
+        collection: "This collection is empty.",
+        boxset: "This box set is empty.",
+        requestsRow: "This row is empty.",
+        brand: "Nothing here yet."
+    }
+    text = texts[m.kind]
+    if text = invalid
+        return "Nothing here yet."
+    end if
+    return text
+end function
+
+' The line under the app bar: a library's count and sort, a collection's
+' count, or a box set's facts.
+function summaryText() as string
+    count = itemCount()
+    if m.kind = "library"
+        total = m.top.total
+        if total < count
+            total = count
+        end if
+        options = sortOptions()
+        return plural(total, "title") + " · Sorted by " + options[m.sortIndex].label
+    else if m.kind = "collection"
+        more = ""
+        if m.top.hasMore
+            more = "+"
+        end if
+        if count = 1 and not m.top.hasMore
+            return "1 title"
+        end if
+        return count.toStr() + more + " titles"
+    else if m.kind = "boxset"
+        prefix = "Box Set · "
+        if m.top.eyebrow.left(prefix.len()) = prefix
+            return m.top.eyebrow.mid(prefix.len())
+        end if
+    end if
+    return ""
+end function
+
+sub onStatus()
+    loading = m.top.busy and m.renderedCount = 0
+    failed = m.top.errorText.len() > 0
+    m.errorLabel.text = m.top.errorText
+    summary = ""
+    if not loading and not failed and type(m.top.items) = "roArray"
+        summary = summaryText()
+    else if not failed and m.kind = "boxset"
+        summary = summaryText()
+    end if
+    m.summaryLabel.text = summary
+    m.summaryLabel.visible = not failed
+    if loading
         m.statusLabel.text = "Loading…"
-    else if m.top.items <> invalid and m.top.items.count() = 0
-        m.statusLabel.text = "No titles yet"
+    else if not hasItems() and not failed and type(m.top.items) = "roArray"
+        m.statusLabel.text = emptyText()
     else
         m.statusLabel.text = ""
     end if
 end sub
 
-' An optional action over the grid (the box set page's Play button): white
-' when focused, amber otherwise.
-sub onActionText()
-    hadAction = m.actionBg.visible
-    m.actionLabel.text = m.top.actionText
-    m.actionBg.visible = m.top.actionText.len() > 0
-    if m.actionBg.visible and not hadAction and m.top.isInFocusChain()
-        m.actionBg.setFocus(true)
-    end if
-    paintAction()
-end sub
-
-sub paintAction()
-    colors = Prairie.Theme.colors()
-    if m.actionBg.hasFocus()
-        m.actionBg.color = colors.ink
+sub onBusy()
+    if m.top.busy
+        m.moreButton.text = "Loading…"
     else
-        m.actionBg.color = colors.amber
+        m.moreButton.text = "Load more"
     end if
+    layoutPage()
+    onStatus()
 end sub
 
 sub onHasMore()
-    m.moreBg.visible = m.top.hasMore
-end sub
-
-sub onItems()
-    items = m.top.items
-    content = CreateObject("roSGNode", "ContentNode")
-    columns = 8
-    row = invalid
-    index = 0
-    if items <> invalid
-        for each entry in items
-            if index mod columns = 0
-                row = content.createChild("ContentNode")
-            end if
-            node = row.createChild("ContentNode")
-            title = "Title"
-            if entry.title <> invalid
-                title = entry.title as string
-            end if
-            node.title = title
-            subtitle = ""
-            if entry.year <> invalid
-                subtitle = (entry.year as integer).toStr()
-            else if entry.type <> invalid
-                subtitle = entry.type as string
-            end if
-            node.description = subtitle
-            if entry.poster_url <> invalid
-                node.hdPosterUrl = Prairie.Artwork.preferred(entry.poster_url as string, 200)
-            end if
-            contentId = ""
-            if entry.content_id <> invalid
-                contentId = entry.content_id as string
-            end if
-            node.id = contentId
-            node.addFields({ contentId: contentId, watched: Prairie.WatchedState.isWatched(entry) })
-            index = index + 1
-        end for
-    end if
-    m.grid.content = content
-    onBusy()
-end sub
-
-sub focusDefault()
-    if m.actionBg.visible
-        m.actionBg.setFocus(true)
-    else
+    hadFocus = m.moreButton.hasFocus()
+    m.moreButton.visible = m.top.hasMore
+    if hadFocus and not m.top.hasMore and hasItems()
         m.grid.setFocus(true)
     end if
-    paintAction()
+    layoutPage()
+    onStatus()
+end sub
+
+' An optional action in the app bar (the box set page's Play).
+sub onActionText()
+    hadAction = m.actionButton.visible
+    m.actionButton.text = m.top.actionText
+    m.actionButton.visible = m.top.actionText.len() > 0
+    layoutPage()
+    if m.actionButton.visible and not hadAction and m.top.isInFocusChain()
+        m.actionButton.setFocus(true)
+    end if
+end sub
+
+' ---------------------------------------------------------------- items ----
+
+function contentIdOf(entry as object) as string
+    if entry.content_id <> invalid
+        return entry.content_id as string
+    end if
+    return ""
+end function
+
+sub addCard(row as object, entry as object)
+    node = row.createChild("ContentNode")
+    title = "Title"
+    if entry.title <> invalid
+        title = entry.title as string
+    end if
+    node.title = title
+    art = ""
+    if entry.poster_url <> invalid and (entry.poster_url as string).len() > 0
+        art = Prairie.Artwork.preferred(entry.poster_url as string, 200)
+    end if
+    node.hdPosterUrl = art
+    contentId = contentIdOf(entry)
+    node.id = contentId
+    node.addFields({
+        cardKind: "poster",
+        subtitle: Prairie.HomeCards.subtitle(entry),
+        progress: Prairie.HomeCards.progress(entry),
+        contentId: contentId,
+        watched: Prairie.WatchedState.isWatched(entry),
+        favorite: Prairie.HomeCards.isFavorite(entry)
+    })
+end sub
+
+' Lays items from `start` into rows of seven, filling the last row first.
+sub appendCards(content as object, items as object, start as integer)
+    columns = gridColumns()
+    for index = start to items.count() - 1
+        rowIndex = index \ columns
+        while content.getChildCount() <= rowIndex
+            content.createChild("ContentNode")
+        end while
+        addCard(content.getChild(rowIndex), items[index])
+    end for
+end sub
+
+' A next page extends the grid in place (focus moves to its first card when
+' Load more asked for it); anything else rebuilds the grid.
+sub onItems()
+    items = m.top.items
+    if type(items) <> "roArray"
+        items = []
+    end if
+    count = items.count()
+    firstId = ""
+    if count > 0
+        firstId = contentIdOf(items[0])
+    end if
+    extends = not m.rebuild and m.renderedCount > 0 and count > m.renderedCount and firstId = m.firstId and m.grid.content <> invalid
+    if extends
+        start = m.renderedCount
+        appendCards(m.grid.content, items, start)
+        if m.moreButton.hasFocus()
+            m.jumpTo = [start \ gridColumns(), start mod gridColumns()]
+        end if
+    else
+        content = CreateObject("roSGNode", "ContentNode")
+        appendCards(content, items, 0)
+        m.grid.content = content
+    end if
+    m.rebuild = false
+    m.renderedCount = count
+    m.firstId = firstId
+    onStatus()
+end sub
+
+' ---------------------------------------------------------------- focus ----
+
+sub focusDefault()
+    if m.jumpTo <> invalid and hasItems()
+        m.grid.jumpToRowItem = m.jumpTo
+        m.jumpTo = invalid
+        m.grid.setFocus(true)
+        return
+    end if
+    m.jumpTo = invalid
+    ' A chip keeps focus while its sort loads; Load more while it loads.
+    if chipsHaveFocus() or (m.moreButton.visible and m.moreButton.hasFocus())
+        return
+    end if
+    if m.actionButton.visible
+        m.actionButton.setFocus(true)
+    else if hasItems()
+        m.grid.setFocus(true)
+    else
+        m.backButton.setFocus(true)
+    end if
+end sub
+
+' Above the grid: the chips, else the app bar's action, else Back.
+sub focusAboveGrid()
+    if m.chips.count() > 0
+        focusChip(m.chipIndex)
+    else if m.actionButton.visible
+        m.actionButton.setFocus(true)
+    else
+        m.backButton.setFocus(true)
+    end if
+end sub
+
+' Below the app bar: the chips, else the grid.
+sub focusBelowAppBar()
+    if m.chips.count() > 0
+        focusChip(m.chipIndex)
+    else if hasItems()
+        m.grid.setFocus(true)
+    end if
 end sub
 
 sub onItemSelected()
-    selection = m.grid.rowItemSelected
-    if selection = invalid or selection.count() < 2
-        return
-    end if
-    row = m.grid.content.getChild(selection[0])
-    if row = invalid
-        return
-    end if
-    item = row.getChild(selection[1])
+    item = gridItem(m.grid.rowItemSelected)
     if item = invalid or item.contentId = invalid or (item.contentId as string).len() = 0
         return
     end if
     m.top.selectedContentId = item.contentId
 end sub
 
+function gridItem(position as dynamic) as dynamic
+    if position = invalid or position.count() < 2 or m.grid.content = invalid
+        return invalid
+    end if
+    row = m.grid.content.getChild(position[0])
+    if row = invalid
+        return invalid
+    end if
+    return row.getChild(position[1])
+end function
+
 ' The focused poster card's Options (*) request: { contentId, title, watched,
 ' node }, or false when no real card has focus.
-function requestCardOptions(list as object) as boolean
-    if not list.isInFocusChain() or list.content = invalid
+function requestCardOptions() as boolean
+    if not m.grid.isInFocusChain()
         return false
     end if
-    focus = list.rowItemFocused
-    if focus = invalid or focus.count() < 2
-        return false
-    end if
-    row = list.content.getChild(focus[0])
-    if row = invalid
-        return false
-    end if
-    item = row.getChild(focus[1])
+    item = gridItem(m.grid.rowItemFocused)
     if item = invalid or item.contentId = invalid or (item.contentId as string).len() = 0
         return false
     end if
@@ -172,6 +509,46 @@ function requestCardOptions(list as object) as boolean
     return true
 end function
 
+function onAppBarKey(key as string) as boolean
+    if m.backButton.hasFocus()
+        if key = "OK"
+            m.top.backRequested = true
+        else if key = "right" and m.actionButton.visible
+            m.actionButton.setFocus(true)
+        else if key = "down"
+            focusBelowAppBar()
+        end if
+        return true
+    end if
+    if key = "OK" or key = "play"
+        if not m.top.busy
+            m.top.actionRequested = true
+        end if
+    else if key = "left"
+        m.backButton.setFocus(true)
+    else if key = "down"
+        focusBelowAppBar()
+    end if
+    return true
+end function
+
+function onChipKey(key as string) as boolean
+    if key = "left"
+        focusChip(m.chipIndex - 1)
+    else if key = "right"
+        focusChip(m.chipIndex + 1)
+    else if key = "up"
+        m.backButton.setFocus(true)
+    else if key = "down"
+        if hasItems()
+            m.grid.setFocus(true)
+        end if
+    else if key = "OK"
+        activateChip()
+    end if
+    return true
+end function
+
 function onKeyEvent(key as string, press as boolean) as boolean
     if not press
         return false
@@ -181,38 +558,33 @@ function onKeyEvent(key as string, press as boolean) as boolean
         return true
     end if
     if key = "options"
-        return requestCardOptions(m.grid)
+        return requestCardOptions()
     end if
-    if m.actionBg.visible and m.actionBg.hasFocus()
+    if m.backButton.hasFocus() or (m.actionButton.visible and m.actionButton.hasFocus())
+        return onAppBarKey(key)
+    end if
+    if chipsHaveFocus()
+        return onChipKey(key)
+    end if
+    if m.moreButton.visible and m.moreButton.hasFocus()
         if key = "OK" or key = "play"
             if not m.top.busy
-                m.top.actionRequested = true
+                m.top.loadMoreRequested = true
             end if
-            return true
-        else if key = "down"
+        else if key = "up" and hasItems()
             m.grid.setFocus(true)
-            paintAction()
+        end if
+        return true
+    end if
+    if m.grid.isInFocusChain()
+        ' Reached only past the grid's first or last row.
+        if key = "up"
+            focusAboveGrid()
+            return true
+        else if key = "down" and m.moreButton.visible
+            m.moreButton.setFocus(true)
             return true
         end if
-        return false
-    end if
-    if (key = "OK" or key = "play") and m.moreBg.visible and m.moreBg.isInFocusChain()
-        if not m.top.busy
-            m.top.loadMoreRequested = true
-        end if
-        return true
-    end if
-    if key = "down" and m.top.hasMore and m.grid.isInFocusChain()
-        ' Allow moving to Load more when focused near bottom rows.
-        m.moreBg.setFocus(true)
-        return true
-    else if key = "up" and m.moreBg.isInFocusChain()
-        m.grid.setFocus(true)
-        return true
-    else if key = "up" and m.actionBg.visible and m.grid.isInFocusChain()
-        m.actionBg.setFocus(true)
-        paintAction()
-        return true
     end if
     return false
 end function

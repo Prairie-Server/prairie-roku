@@ -1,0 +1,57 @@
+namespace tests
+    @suite("Prairie.Timeline")
+    class TimelineSuite extends rooibos.BaseTestSuite
+
+        @describe("fromPlan")
+        @it("reads the origin, start and window")
+        sub _()
+            t = Prairie.Timeline.fromPlan({ timeline_offset_seconds: 450.5, stream_origin_seconds: 1, player_start_seconds: 2, seek_window_start_seconds: 450.5, seek_window_end_seconds: invalid, can_seek_anywhere: false })
+            m.assertEqual(t.origin, 450.5)
+            m.assertEqual(t.playerStart, 2.0)
+            m.assertEqual(t.windowStart, 450.5)
+            m.assertEqual(t.windowEnd, -1.0)
+            m.assertFalse(t.canSeekAnywhere)
+        end sub
+
+        @it("falls back to the stream origin and ignores bad values")
+        sub _()
+            t = Prairie.Timeline.fromPlan({ stream_origin_seconds: 12, player_start_seconds: -3, seek_window_end_seconds: "x", can_seek_anywhere: true })
+            m.assertEqual(t.origin, 12.0)
+            m.assertEqual(t.playerStart, 0.0)
+            m.assertEqual(t.windowEnd, -1.0)
+            m.assertTrue(t.canSeekAnywhere)
+            m.assertEqual(Prairie.Timeline.fromPlan(invalid).origin, 0.0)
+        end sub
+
+        @describe("canSeekLocally")
+        @it("bounds an open window by what has been produced")
+        sub _()
+            t = Prairie.Timeline.fromPlan({ stream_origin_seconds: 100, seek_window_start_seconds: 100 })
+            m.assertFalse(Prairie.Timeline.canSeekLocally(t, 99.0, 300.0))
+            m.assertTrue(Prairie.Timeline.canSeekLocally(t, 300.0, 300.0))
+            m.assertFalse(Prairie.Timeline.canSeekLocally(t, 301.0, 300.0))
+        end sub
+
+        @it("honours a closed window, seek-anywhere and no window")
+        sub _()
+            closed = Prairie.Timeline.fromPlan({ stream_origin_seconds: 100, seek_window_start_seconds: 110, seek_window_end_seconds: 500 })
+            m.assertFalse(Prairie.Timeline.canSeekLocally(closed, 105.0, 0.0))
+            m.assertTrue(Prairie.Timeline.canSeekLocally(closed, 500.0, 0.0))
+            m.assertFalse(Prairie.Timeline.canSeekLocally(closed, 501.0, 900.0))
+            m.assertTrue(Prairie.Timeline.canSeekLocally(Prairie.Timeline.fromPlan({ can_seek_anywhere: true }), 5000.0, 0.0))
+            m.assertTrue(Prairie.Timeline.canSeekLocally(Prairie.Timeline.fromPlan(invalid), 50.0, 0.0))
+        end sub
+
+        @describe("duration and clamp")
+        @it("prefers the file's length")
+        sub _()
+            m.assertEqual(Prairie.Timeline.duration(2220.0, 450.0, 750.0), 2220.0)
+            m.assertEqual(Prairie.Timeline.duration(0.0, 450.0, 750.0), 1200.0)
+            m.assertEqual(Prairie.Timeline.duration(0.0, 450.0, 0.0), 0.0)
+            m.assertEqual(Prairie.Timeline.clamp(-5.0, 100.0), 0.0)
+            m.assertEqual(Prairie.Timeline.clamp(150.0, 100.0), 100.0)
+            m.assertEqual(Prairie.Timeline.clamp(150.0, 0.0), 150.0)
+        end sub
+
+    end class
+end namespace

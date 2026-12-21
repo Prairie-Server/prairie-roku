@@ -1,7 +1,13 @@
 import "pkg:/source/lib/Theme.bs"
 import "pkg:/source/lib/RequestDetail.bs"
 
+' Icon for each button; see ButtonIcon.bs.
+sub addButtonIcons()
+    setButtonIcon(m.top.findNode("submitBg"), "check")
+end sub
+
 sub init()
+    addButtonIcons()
     colors = Prairie.Theme.colors()
     m.title = m.top.findNode("title")
     m.list = m.top.findNode("list")

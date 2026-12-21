@@ -1,45 +1,64 @@
 import "pkg:/source/lib/Theme.bs"
 import "pkg:/source/lib/ArtworkUrl.bs"
 import "pkg:/source/lib/Home.bs"
+import "pkg:/source/lib/HomeCards.bs"
 import "pkg:/source/lib/WatchedState.bs"
 
-sub init()
-    colors = Prairie.Theme.colors()
-    m.top.findNode("backdrop").color = colors.bg
-    m.brand = m.top.findNode("brand")
-    m.topNav = m.top.findNode("topNav")
-    m.profileLabel = m.top.findNode("profileLabel")
-    m.errorLabel = m.top.findNode("errorLabel")
-    m.rails = m.top.findNode("rails")
-    m.hint = m.top.findNode("hint")
+' Layout (home_hero.dart / media_row.dart x 1.5): rows sit below the hero
+' while the first row has focus, and just below the nav bar otherwise.
+function railsTopWithHero() as integer
+    return 552
+end function
 
-    m.brand.text = Prairie.Theme.brandName()
-    m.brand.color = colors.amber
-    m.profileLabel.color = colors.muted
-    m.errorLabel.color = colors.danger
-    m.hint.color = colors.muted
+function railsTopWithoutHero() as integer
+    return 144
+end function
+
+sub init()
+    m.colors = Prairie.Theme.colors()
+    m.topNav = m.top.findNode("topNav")
+    m.errorLabel = m.top.findNode("errorLabel")
+    m.emptyLabel = m.top.findNode("emptyLabel")
+    m.rails = m.top.findNode("rails")
+    m.hero = m.top.findNode("hero")
+    m.heroArt = m.top.findNode("heroArt")
+    m.heroEyebrow = m.top.findNode("heroEyebrow")
+    m.heroTitle = m.top.findNode("heroTitle")
+    m.heroSubtitle = m.top.findNode("heroSubtitle")
+    m.heroOverview = m.top.findNode("heroOverview")
+    m.heroButtons = m.top.findNode("heroButtons")
+    m.heroMotion = m.top.findNode("heroMotion")
+    m.railsMotion = m.top.findNode("railsMotion")
+    m.heroFade = m.top.findNode("heroFade")
+
+    m.heroEyebrow.font = prairieFont(20)
+    m.heroTitle.font = prairieDisplayFont(60)
+    m.heroSubtitle.font = prairieFont(21)
+    m.heroOverview.font = prairieFont(21)
+    m.errorLabel.font = prairieFont(21)
+    m.emptyLabel.font = prairieFont(24)
+    m.rails.rowLabelFont = prairieDisplayFont(33)
+    m.heroButtons.focusable = true
+
+    m.heroItems = []
+    m.heroIndex = 0
+    m.heroButton = 0
+    m.heroCollapsed = false
+    m.buttons = []
     m.topNav.selectedId = "home"
 
     m.top.observeField("sections", "onSections")
     m.top.observeField("navEntries", "onNavEntries")
-    m.top.observeField("profileName", "onProfileName")
+    m.top.observeField("profileName", "onNavEntries")
     m.top.observeField("errorText", "onErrorText")
+    m.top.observeField("focusedChild", "onFocusChanged")
     m.rails.observeField("rowItemSelected", "onItemSelected")
+    m.rails.observeField("rowItemFocused", "onRowItemFocused")
     m.topNav.observeField("activatedId", "onNavActivated")
     onNavEntries()
 end sub
 
-sub onProfileName()
-    name = m.top.profileName
-    if name.len() > 0
-        m.profileLabel.text = "Watching as " + name
-    else
-        m.profileLabel.text = ""
-    end if
-    onNavEntries()
-end sub
-
-' The screen's entries plus the trailing profile entry (the profile menu).
+' The screen's entries plus the trailing profile entry (the avatar).
 sub onNavEntries()
     entries = []
     if m.top.navEntries <> invalid
@@ -58,7 +77,7 @@ end sub
 sub onNavActivated()
     entryId = m.topNav.activatedId
     if entryId = "home"
-        m.rails.setFocus(true)
+        focusDefault()
         return
     end if
     m.top.navRequested = entryId
@@ -68,46 +87,73 @@ sub onErrorText()
     m.errorLabel.text = m.top.errorText
 end sub
 
+' ---------------------------------------------------------------- rows ----
+
 sub onSections()
     sections = m.top.sections
+    featured = Prairie.HomeCards.featuredSection(sections)
+    m.heroItems = []
+    if featured <> invalid
+        m.heroItems = featured.items
+    end if
+    m.heroIndex = 0
+    buildHeroButtons()
+    paintHero()
+
     content = CreateObject("roSGNode", "ContentNode")
+    itemSizes = []
+    heights = []
+    spacings = []
     if sections <> invalid
         for each section in sections
+            if section.featured = true
+                goto next_section
+            end if
+            items = []
+            if type(section.items) = "roArray"
+                items = section.items
+            end if
+            if items.count() = 0
+                goto next_section
+            end if
+            landscape = Prairie.HomeCards.isLandscapeSection(section.section_type)
             row = content.createChild("ContentNode")
             title = "Section"
             if section.title <> invalid and (section.title as string).len() > 0
                 title = section.title as string
             end if
             row.title = title
-            items = []
-            if section.items <> invalid
-                items = section.items
-            end if
             for each entry in items
-                node = row.createChild("ContentNode")
-                itemTitle = "Title"
-                if entry.title <> invalid
-                    itemTitle = entry.title as string
-                end if
-                node.title = itemTitle
-                if entry.poster_url <> invalid
-                    node.hdPosterUrl = Prairie.Artwork.preferred(entry.poster_url as string, 200)
-                end if
-                contentId = ""
-                if entry.content_id <> invalid
-                    contentId = entry.content_id as string
-                end if
-                node.id = contentId
-                node.addFields({ contentId: contentId, isExploreAll: false, watched: Prairie.WatchedState.isWatched(entry) })
+                addCard(row, entry, landscape)
             end for
             if Prairie.Home.offersExploreAll(section)
                 explore = row.createChild("ContentNode")
                 explore.title = "Explore all"
-                explore.addFields({ contentId: "", isExploreAll: true, sectionId: section.id as string, sectionTitle: title })
+                kind = "explore"
+                if landscape
+                    kind = "exploreLandscape"
+                end if
+                explore.addFields({ cardKind: kind, contentId: "", isExploreAll: true, sectionId: section.id as string, sectionTitle: title })
             end if
+            if landscape
+                itemSizes.push([420, 402])
+                heights.push(426)
+            else
+                itemSizes.push([210, 438])
+                heights.push(462)
+            end if
+            spacings.push([24, 0])
+            next_section:
         end for
     end if
+
+    m.rails.rowItemSize = itemSizes
+    m.rails.rowHeights = heights
+    m.rails.rowItemSpacing = spacings
     m.rails.content = content
+    m.emptyLabel.visible = content.getChildCount() = 0 and m.heroItems.count() = 0
+    placeRails(false)
+
     restore = m.top.restoreRowItem
     if restore <> invalid and restore.count() = 2 and restore[0] < content.getChildCount()
         row = content.getChild(restore[0])
@@ -117,12 +163,255 @@ sub onSections()
     end if
 end sub
 
-sub focusDefault()
-    if m.rails.content = invalid or m.rails.content.getChildCount() = 0
-        m.topNav.callFunc("focusSelected")
+sub addCard(row as object, entry as object, landscape as boolean)
+    node = row.createChild("ContentNode")
+    title = ""
+    if entry.title <> invalid
+        title = entry.title as string
+    end if
+    node.title = title
+    art = ""
+    if landscape
+        if entry.backdrop_url <> invalid and (entry.backdrop_url as string).len() > 0
+            art = Prairie.Artwork.preferred(entry.backdrop_url as string, 300)
+        else if entry.poster_url <> invalid
+            art = Prairie.Artwork.preferred(entry.poster_url as string, 300)
+        end if
+    else if entry.poster_url <> invalid
+        art = Prairie.Artwork.preferred(entry.poster_url as string, 200)
+    end if
+    node.hdPosterUrl = art
+    contentId = ""
+    if entry.content_id <> invalid
+        contentId = entry.content_id as string
+    end if
+    node.id = contentId
+    kind = "poster"
+    subtitle = Prairie.HomeCards.subtitle(entry)
+    meta = ""
+    if landscape
+        kind = "landscape"
+        subtitle = Prairie.HomeCards.landscapeSubtitle(entry)
+        meta = Prairie.HomeCards.remainingLabel(entry)
+    end if
+    node.addFields({
+        cardKind: kind,
+        subtitle: subtitle,
+        meta: meta,
+        progress: Prairie.HomeCards.progress(entry),
+        contentId: contentId,
+        isExploreAll: false,
+        watched: Prairie.WatchedState.isWatched(entry),
+        favorite: Prairie.HomeCards.isFavorite(entry)
+    })
+end sub
+
+' ---------------------------------------------------------------- hero ----
+
+function heroVisible() as boolean
+    return m.heroItems.count() > 0
+end function
+
+sub buildHeroButtons()
+    while m.heroButtons.getChildCount() > 0
+        m.heroButtons.removeChildIndex(0)
+    end while
+    m.buttons = []
+    if not heroVisible()
         return
     end if
-    m.rails.setFocus(true)
+    m.buttons.push(makeHeroButton("info", "More Info", "play", true))
+    if m.heroItems.count() > 1
+        m.buttons.push(makeHeroButton("prev", "Prev", "arrow-left", false))
+        m.buttons.push(makeHeroButton("next", "Next", "arrow-right", false))
+    end if
+    m.heroButton = 0
+end sub
+
+' A hero button (prairie_theme.dart x 1.5): 72 tall, 21 px corners, 33 px
+' side padding, a 27 px icon, Sora 24.
+function makeHeroButton(action as string, text as string, icon as string, primary as boolean) as object
+    group = m.heroButtons.createChild("Group")
+    fill = group.createChild("Poster")
+    fill.uri = "pkg:/images/ui/fill-r21.9.png"
+    fill.height = 72
+    edge = group.createChild("Poster")
+    edge.uri = "pkg:/images/ui/outline-r21.9.png"
+    edge.height = 72
+    glyph = group.createChild("Poster")
+    glyph.uri = "pkg:/images/icons/" + icon + ".png"
+    glyph.width = 27
+    glyph.height = 27
+    glyph.translation = [33, 22]
+    label = group.createChild("Label")
+    label.font = prairieFont(24)
+    label.text = text
+    label.height = 72
+    label.vertAlign = "center"
+    label.translation = [72, 0]
+    width = 72 + label.boundingRect().width + 33
+    fill.width = width
+    edge.width = width
+    return { action: action, primary: primary, fill: fill, edge: edge, glyph: glyph, label: label }
+end function
+
+sub paintHero()
+    m.hero.visible = heroVisible()
+    if not heroVisible()
+        return
+    end if
+    item = m.heroItems[m.heroIndex]
+    m.heroEyebrow.text = Prairie.HomeCards.heroEyebrow(m.heroIndex, m.heroItems.count())
+    title = ""
+    if item.title <> invalid
+        title = item.title as string
+    end if
+    m.heroTitle.text = title
+    subtitle = Prairie.HomeCards.subtitle(item)
+    m.heroSubtitle.text = subtitle
+    m.heroSubtitle.visible = subtitle.len() > 0
+    overview = ""
+    if item.overview <> invalid
+        overview = (item.overview as string).trim()
+    end if
+    m.heroOverview.text = overview
+    m.heroOverview.visible = overview.len() > 0
+    art = ""
+    if item.backdrop_url <> invalid and (item.backdrop_url as string).len() > 0
+        art = item.backdrop_url as string
+    else if item.poster_url <> invalid
+        art = item.poster_url as string
+    end if
+    m.heroArt.uri = ""
+    if art.len() > 0
+        m.heroArt.uri = Prairie.Artwork.preferred(art, 1280)
+    end if
+    paintHeroButtons()
+end sub
+
+' Primary: amber, or bright amber with a light outline when focused.
+' Secondary: dark glass with a faint outline, or light with an amber ring.
+sub paintHeroButtons()
+    focused = m.heroButtons.hasFocus()
+    for i = 0 to m.buttons.count() - 1
+        button = m.buttons[i]
+        isFocused = focused and i = m.heroButton
+        if button.primary
+            button.fill.opacity = 1
+            if isFocused
+                button.fill.blendColor = m.colors.amberBright
+                button.edge.blendColor = m.colors.ink
+                button.edge.opacity = 1
+            else
+                button.fill.blendColor = m.colors.amber
+                button.edge.opacity = 0
+            end if
+            button.label.color = m.colors.bg
+            button.glyph.blendColor = m.colors.bg
+        else
+            if isFocused
+                button.fill.blendColor = m.colors.ink
+                button.fill.opacity = 1
+                button.edge.blendColor = m.colors.ring
+                button.edge.opacity = 1
+                button.label.color = m.colors.bg
+                button.glyph.blendColor = m.colors.bg
+            else
+                button.fill.blendColor = "0x0A0C10FF"
+                button.fill.opacity = 0.55
+                button.edge.blendColor = m.colors.ink
+                button.edge.opacity = 0.24
+                button.label.color = m.colors.ink
+                button.glyph.blendColor = m.colors.ink
+            end if
+        end if
+    end for
+end sub
+
+sub activateHeroButton()
+    if m.heroButton >= m.buttons.count()
+        return
+    end if
+    action = m.buttons[m.heroButton].action
+    count = m.heroItems.count()
+    if action = "info"
+        item = m.heroItems[m.heroIndex]
+        if item.content_id <> invalid and (item.content_id as string).len() > 0
+            m.top.selectedContentId = item.content_id as string
+        end if
+    else if action = "prev"
+        m.heroIndex = (m.heroIndex - 1 + count) mod count
+        paintHero()
+    else if action = "next"
+        m.heroIndex = (m.heroIndex + 1) mod count
+        paintHero()
+    end if
+end sub
+
+' Rows sit under the hero while it shows, else under the nav bar.
+sub placeRails(animate as boolean)
+    collapsed = m.heroCollapsed or not heroVisible()
+    top = railsTopWithHero()
+    opacity = 1.0
+    if collapsed
+        top = railsTopWithoutHero()
+        opacity = 0.0
+    end if
+    if not heroVisible()
+        opacity = 0.0
+    end if
+    if not animate
+        m.heroMotion.control = "stop"
+        m.rails.translation = [24, top]
+        m.hero.opacity = opacity
+        return
+    end if
+    m.railsMotion.keyValue = [m.rails.translation, [24, top]]
+    m.heroFade.keyValue = [m.hero.opacity, opacity]
+    m.heroMotion.control = "start"
+end sub
+
+sub onRowItemFocused()
+    focus = m.rails.rowItemFocused
+    if focus = invalid or focus.count() < 1
+        return
+    end if
+    collapse = focus[0] > 0
+    if collapse <> m.heroCollapsed
+        m.heroCollapsed = collapse
+        placeRails(true)
+    end if
+end sub
+
+sub onFocusChanged()
+    paintHeroButtons()
+end sub
+
+' ------------------------------------------------------------- focus ----
+
+sub focusDefault()
+    if m.rails.content <> invalid and m.rails.content.getChildCount() > 0
+        m.rails.setFocus(true)
+    else if heroVisible()
+        focusHero()
+    else
+        m.topNav.callFunc("focusSelected")
+    end if
+end sub
+
+sub focusHero()
+    if m.heroCollapsed
+        m.heroCollapsed = false
+        placeRails(true)
+    end if
+    m.heroButtons.setFocus(true)
+    paintHeroButtons()
+end sub
+
+sub focusRails()
+    if m.rails.content <> invalid and m.rails.content.getChildCount() > 0
+        m.rails.setFocus(true)
+    end if
 end sub
 
 sub onItemSelected()
@@ -150,8 +439,8 @@ sub onItemSelected()
     m.top.selectedContentId = item.contentId
 end sub
 
-' The focused poster card's Options (*) request: { contentId, title, watched,
-' node }, or false when no real card has focus.
+' The focused card's Options (*) request: { contentId, title, watched, node },
+' or false when no real card has focus.
 function requestCardOptions(list as object) as boolean
     if not list.isInFocusChain() or list.content = invalid
         return false
@@ -181,12 +470,43 @@ function onKeyEvent(key as string, press as boolean) as boolean
     if not press
         return false
     end if
+    if m.heroButtons.isInFocusChain()
+        if key = "left"
+            if m.heroButton > 0
+                m.heroButton = m.heroButton - 1
+                paintHeroButtons()
+            end if
+            return true
+        else if key = "right"
+            if m.heroButton < m.buttons.count() - 1
+                m.heroButton = m.heroButton + 1
+                paintHeroButtons()
+            end if
+            return true
+        else if key = "OK"
+            activateHeroButton()
+            return true
+        else if key = "up"
+            m.topNav.callFunc("focusSelected")
+            return true
+        else if key = "down"
+            focusRails()
+            return true
+        end if
+    end if
     if key = "up" and m.rails.isInFocusChain()
-        m.topNav.callFunc("focusSelected")
+        ' Reached only from the first row: the hero, then the nav bar.
+        if heroVisible()
+            focusHero()
+        else
+            m.topNav.callFunc("focusSelected")
+        end if
         return true
     else if key = "down" and m.topNav.isInFocusChain()
-        if m.rails.content <> invalid and m.rails.content.getChildCount() > 0
-            m.rails.setFocus(true)
+        if heroVisible()
+            focusHero()
+        else
+            focusRails()
         end if
         return true
     else if key = "options"
@@ -202,8 +522,8 @@ function onKeyEvent(key as string, press as boolean) as boolean
         m.top.openLiveTv = true
         return true
     else if key = "back"
-        if m.topNav.isInFocusChain() and m.rails.content <> invalid and m.rails.content.getChildCount() > 0
-            m.rails.setFocus(true)
+        if m.topNav.isInFocusChain() or m.heroButtons.isInFocusChain()
+            focusDefault()
             return true
         end if
         m.top.signOutRequested = true

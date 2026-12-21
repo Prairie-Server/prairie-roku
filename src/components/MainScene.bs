@@ -38,6 +38,8 @@ sub init()
     m.registry = Prairie.ServerRegistry.migrateFromLegacy(m.store)
 
     m.screenHost = m.top.findNode("screenHost")
+    ' Screens resolve server-relative artwork against this (see ArtworkUrl.bs).
+    m.global.addFields({ serverUrl: "" })
     m.httpTask = m.top.findNode("httpTask")
     m.httpTask.observeField("response", "onHttpResponse")
     m.progressTask = m.top.findNode("progressTask")
@@ -85,6 +87,13 @@ sub init()
     m.activeQualityId = "original"
     m.qualityLadder = invalid
     m.exitingPlayer = false
+    m.playerCarry = invalid
+    m.episodeSwitch = invalid
+    m.episodePrevious = invalid
+    m.episodeNext = invalid
+    m.episodeNavContext = invalid
+    m.episodeNavLists = []
+    m.episodeNavWaiting = 0
     m.liveChannels = []
     m.livePrograms = []
     m.liveRecordings = []
@@ -95,6 +104,9 @@ sub init()
     m.discoverHits = []
     m.discoverIndex = 0
     m.discoverCurrentUrl = ""
+    m.discoverGeneration = 0
+    m.discoverDone = 0
+    m.discoverTasks = invalid
     m.discoverDeep = false
     m.serverListBackRoute = "connect"
     m.connectPrefillUrl = ""
@@ -242,16 +254,47 @@ function sessionFromActiveRegistry() as dynamic
     return invalid
 end function
 
+' Gives focus back to the current screen's default control.
+sub focusCurrentScreen()
+    if m.screen <> invalid and m.top.dialog = invalid
+        m.screen.callFunc("focusDefault")
+    end if
+end sub
+
+' Keys only reach the scene when nothing below it has focus. Rather than
+' leaving the remote dead, put focus back on the current screen.
+function onKeyEvent(key as string, press as boolean) as boolean
+    if not press or m.screen = invalid or m.screen.isInFocusChain()
+        return false
+    end if
+    ' Nothing on the screen has focus (Back included): give it back, so the
+    ' next key works, instead of leaving the remote dead.
+    focusCurrentScreen()
+    return true
+end function
+
+' The signed-in server, for artwork URLs built by the screens.
+sub publishAssetBase()
+    url = ""
+    if m.session <> invalid and m.session.serverUrl <> invalid
+        url = m.session.serverUrl as string
+    else if m.auth <> invalid and m.auth.serverUrl <> invalid
+        url = m.auth.serverUrl as string
+    end if
+    m.global.serverUrl = url
+end sub
+
 sub clearScreen()
     if m.screenHost = invalid
         return
     end if
     stopDiscovery()
     stopQuickConnect()
-    if m.httpTask <> invalid
-        m.httpTask.control = "STOP"
-    end if
+    ' The request tasks are persistent: a reply still in flight is dropped
+    ' (pending is cleared below, and a newer request supersedes it), so they
+    ' are not stopped; a stop racing a new request could lose that request.
     m.pending = ""
+    publishAssetBase()
     m.screenGeneration = m.screenGeneration + 1
     if not m.keepThemeMusic
         stopThemeMusic()
@@ -276,22 +319,31 @@ sub stopQuickConnect()
     end if
 end sub
 
+' Sign in to one server. With no server known yet, the server list opens
+' and scans instead, as on Tizen/webOS.
 sub showConnect()
+    prefill = m.connectPrefillUrl
+    if prefill.len() = 0
+        prefill = Prairie.Persist.loadLastServerUrl(m.store)
+    end if
+    m.connectPrefillUrl = ""
+    if prefill.trim().len() = 0
+        m.auth = invalid
+        m.session = invalid
+        showServerList("connect")
+        startDiscovery(true)
+        return
+    end if
     clearScreen()
     m.route = "connect"
     m.auth = invalid
     m.session = invalid
     stopDiscovery()
     screen = CreateObject("roSGNode", "ConnectScreen")
-    prefill = m.connectPrefillUrl
-    if prefill.len() = 0
-        prefill = Prairie.Persist.loadLastServerUrl(m.store)
-    end if
-    m.connectPrefillUrl = ""
+    screen.serverName = serverDisplayName(prefill)
     screen.observeField("submitRequest", "onConnectSubmit")
     screen.observeField("quickConnectStartRequested", "onQuickConnectStartRequested")
     screen.observeField("openServers", "onOpenServers")
-    screen.observeField("scanRequested", "onConnectScanRequested")
     m.screenHost.appendChild(screen)
     m.screen = screen
     screen.initialServerUrl = prefill
@@ -372,7 +424,7 @@ end sub
 
 sub onServerProbeResponse(response as object)
     probe = m.serverProbe
-    if probe = invalid or m.route <> "connect"
+    if probe = invalid or (m.route <> "connect" and m.route <> "addServer")
         return
     end if
     if response.ok <> true
@@ -397,6 +449,11 @@ sub onServerProbeResponse(response as object)
     end if
     url = probe.currentUrl as string
     m.serverProbe = invalid
+    if probe.purpose = "addServer"
+        m.connectPrefillUrl = url
+        showConnect()
+        return
+    end if
     if probe.purpose = "quickConnect"
         m.quickConnectServerUrl = url
         requestDeviceCode(false)
@@ -416,7 +473,17 @@ end sub
 sub finishServerProbeFailure(message as string)
     probe = m.serverProbe
     m.serverProbe = invalid
-    if m.screen = invalid or m.route <> "connect" or probe = invalid
+    if m.screen = invalid or probe = invalid
+        return
+    end if
+    if probe.purpose = "addServer"
+        if m.route = "addServer"
+            m.screen.busy = false
+            m.screen.errorText = message
+        end if
+        return
+    end if
+    if m.route <> "connect"
         return
     end if
     if probe.purpose = "quickConnect"
@@ -605,16 +672,17 @@ end sub
 sub stopDiscovery()
     m.discoverQueue = []
     m.discoverIndex = 0
+    m.discoverDone = 0
     m.discoverCurrentUrl = ""
+    ' Answers from probes still in flight belong to an older scan.
+    m.discoverGeneration = m.discoverGeneration + 1
     if m.pending = "discoverProbe"
         m.pending = ""
-        if m.httpTask <> invalid
-            m.httpTask.control = "STOP"
-        end if
     end if
 end sub
 
 sub startDiscovery(deepScan = true as boolean)
+    stopDiscovery()
     m.registry = Prairie.ServerRegistry.load(m.store)
     m.discoverDeep = deepScan
     m.discoverHits = []
@@ -669,26 +737,81 @@ sub startDiscovery(deepScan = true as boolean)
     probeNextDiscoverCandidate()
 end sub
 
+' Probes run on a pool of tasks in parallel; each takes the next address
+' as soon as it answers or times out.
+function discoverParallel() as integer
+    return 32
+end function
+
 sub probeNextDiscoverCandidate()
-    if m.discoverIndex >= m.discoverQueue.count()
+    if m.discoverTasks = invalid
+        m.discoverTasks = []
+        for i = 1 to discoverParallel()
+            task = CreateObject("roSGNode", "HttpTask")
+            task.persistent = true
+            task.addField("probeUrl", "string", false)
+            task.addField("generation", "integer", false)
+            task.observeFieldScoped("response", "onDiscoverTaskResponse")
+            m.top.appendChild(task)
+            m.discoverTasks.push(task)
+        end for
+    end if
+    m.discoverDone = 0
+    if m.discoverQueue.count() = 0
         finishDiscovery()
         return
     end if
-    url = m.discoverQueue[m.discoverIndex]
-    m.discoverCurrentUrl = url
-    m.discoverIndex = m.discoverIndex + 1
-    m.pending = "discoverProbe"
-    if m.screen <> invalid and m.screen.hasField("statusText")
-        total = m.discoverQueue.count()
-        done = m.discoverIndex
-        m.screen.statusText = "Scanning " + done.toStr() + "/" + total.toStr() + "…"
+    for each task in m.discoverTasks
+        launchDiscoverProbe(task)
+    end for
+end sub
+
+sub launchDiscoverProbe(task as object)
+    if m.discoverIndex >= m.discoverQueue.count()
+        return
     end if
-    m.httpTask.request = Prairie.Discover.buildProbeRequest(url, 400)
-    m.httpTask.control = "RUN"
+    url = m.discoverQueue[m.discoverIndex]
+    m.discoverIndex = m.discoverIndex + 1
+    task.probeUrl = url
+    task.generation = m.discoverGeneration
+    task.request = Prairie.Discover.buildProbeRequest(url, 500)
+    if task.state <> "run"
+        task.control = "RUN"
+    end if
+end sub
+
+sub onDiscoverTaskResponse(event as object)
+    task = event.getRoSGNode()
+    response = event.getData()
+    if task = invalid or task.generation <> m.discoverGeneration or m.discoverQueue.count() = 0
+        return
+    end if
+    m.discoverDone = m.discoverDone + 1
+    if response <> invalid and response.ok = true
+        health = Prairie.Discover.parseHealth(response.data)
+        if health <> invalid
+            m.discoverHits = Prairie.Discover.mergeHits(m.discoverHits, task.probeUrl, health)
+            if m.route = "servers"
+                paintServerList()
+            end if
+        end if
+    end if
+    total = m.discoverQueue.count()
+    if m.discoverDone >= total
+        finishDiscovery()
+        return
+    end if
+    if m.screen <> invalid and m.screen.hasField("statusText")
+        m.screen.statusText = "Scanning " + m.discoverDone.toStr() + "/" + total.toStr() + "…"
+    end if
+    launchDiscoverProbe(task)
 end sub
 
 sub finishDiscovery()
-    m.pending = ""
+    m.discoverQueue = []
+    if m.pending = "discoverProbe"
+        m.pending = ""
+    end if
     if m.screen <> invalid and m.screen.hasField("busy")
         m.screen.busy = false
     end if
@@ -819,6 +942,11 @@ sub showLiveTv()
     m.liveRecordings = []
     screen = CreateObject("roSGNode", "LiveTvScreen")
     screen.busy = true
+    screen.navEntries = currentNavEntries()
+    if m.session <> invalid and m.session.profileName <> invalid
+        screen.profileName = m.session.profileName
+    end if
+    screen.observeField("navRequested", "onHomeNavRequested")
     screen.observeField("selectedChannel", "onLiveChannelChosen")
     screen.observeField("recordRequested", "onLiveRecordRequested")
     screen.observeField("cancelRecordingRequested", "onLiveCancelRecordingRequested")
@@ -924,12 +1052,34 @@ sub showLibraries()
     clearScreen()
     m.route = "libraries"
     screen = CreateObject("roSGNode", "LibrariesScreen")
+    applyLibraryTabNav(screen)
     screen.observeField("selectedLibrary", "onLibraryChosen")
     screen.observeField("openCollections", "onOpenCollections")
     screen.observeField("backRequested", "onBrowseBackHome")
     m.screenHost.appendChild(screen)
     m.screen = screen
     loadLibraries()
+end sub
+
+' The Libraries and Collections pages of a library-type tab show the top bar
+' with that tab active (m.libraryTabId; "" for the all-libraries list).
+sub applyLibraryTabNav(screen as object)
+    tabId = ""
+    if m.libraryTabId <> invalid
+        tabId = m.libraryTabId
+    end if
+    if screen.hasField("tabId")
+        screen.tabId = tabId
+    end if
+    if tabId.len() = 0
+        return
+    end if
+    screen.navEntries = currentNavEntries()
+    screen.navSelectedId = tabId
+    if m.session <> invalid and m.session.profileName <> invalid
+        screen.profileName = m.session.profileName
+    end if
+    screen.observeField("navRequested", "onHomeNavRequested")
 end sub
 
 sub showLibraryBrowse(library as object)
@@ -941,11 +1091,15 @@ sub showLibraryBrowse(library as object)
     m.catalogSnapshot = ""
     m.catalogHasMore = false
     screen = CreateObject("roSGNode", "CatalogBrowseScreen")
+    if library.type <> invalid
+        screen.libraryType = library.type
+    end if
     screen.eyebrow = "Library"
     screen.titleText = library.name
     screen.observeField("selectedContentId", "onCatalogItemSelected")
     screen.observeField("cardOptionsRequested", "onCardOptionsRequested")
     screen.observeField("loadMoreRequested", "onCatalogLoadMore")
+    screen.observeField("queryChanged", "onCatalogQueryChanged")
     screen.observeField("backRequested", "onLibraryBrowseBack")
     m.screenHost.appendChild(screen)
     m.screen = screen
@@ -956,6 +1110,11 @@ sub showSearch()
     clearScreen()
     m.route = "search"
     screen = CreateObject("roSGNode", "SearchScreen")
+    screen.navEntries = currentNavEntries()
+    if m.session <> invalid and m.session.profileName <> invalid
+        screen.profileName = m.session.profileName
+    end if
+    screen.observeField("navRequested", "onHomeNavRequested")
     screen.observeField("submitQuery", "onSearchSubmit")
     screen.observeField("selectedContentId", "onCatalogItemSelected")
     screen.observeField("cardOptionsRequested", "onCardOptionsRequested")
@@ -972,6 +1131,7 @@ sub showCollections()
     m.personalCollectionCards = []
     m.collectionLibraryQueue = []
     screen = CreateObject("roSGNode", "CollectionsScreen")
+    applyLibraryTabNav(screen)
     screen.busy = true
     screen.observeField("selectedCollection", "onCollectionChosen")
     screen.observeField("backRequested", "onCollectionsBack")
@@ -1021,26 +1181,16 @@ sub showSectionBrowse(section as object)
     loadCatalogPage(false)
 end sub
 
-' A library-type top bar entry. One library opens that library; several
-' page the catalog by type (Movies, Series, Audiobooks) or, for Music, which
-' has no catalog type, open the Libraries list.
+' A library-type top bar entry opens that tab's Libraries page: its
+' libraries as tiles (and Collections for Movies / Series), as on Tizen/webOS
+' (libraries_screen.dart).
 sub showNavTab(entry as object)
     libraries = entry.libraries
     if libraries = invalid or libraries.count() = 0
         return
     end if
-    if libraries.count() = 1
-        m.libraryBackRoute = "home"
-        showLibraryBrowse(libraries[0])
-        return
-    end if
-    catalogType = Prairie.Nav.tabCatalogType(entry.id)
-    if catalogType.len() = 0
-        showLibraries()
-        return
-    end if
-    m.browseTab = { id: entry.id, label: entry.label, catalogType: catalogType }
-    showTabBrowse()
+    m.libraryTabId = entry.id
+    showLibraries()
 end sub
 
 sub showTabBrowse()
@@ -1143,6 +1293,7 @@ sub showItemDetail(contentId as string, backRoute = "" as string)
     m.detailItem = invalid
     screen = CreateObject("roSGNode", "ItemDetailScreen")
     observeDetailFeatures(screen)
+    observeDetailExtras(screen)
     screen.observeField("playRequested", "onDetailPlayRequested")
     screen.observeField("seasonSelected", "onDetailSeasonSelected")
     screen.observeField("similarSelected", "onDetailSimilarSelected")
@@ -1156,7 +1307,24 @@ end sub
 
 sub showPlayer(launch as object)
     ' Where Back from the player lands: the box set page returns to itself.
-    m.playerReturnRoute = m.route
+    ' A player opened from a player (previous / next episode, Up Next)
+    ' keeps the first launch's way back.
+    if m.route <> "player"
+        m.playerReturnRoute = m.route
+    end if
+    ' The viewer's subtitle pick and sleep timer ride along to the next
+    ' episode; a fresh launch starts from the preferred subtitle language.
+    carry = m.playerCarry
+    m.playerCarry = invalid
+    subtitleLanguage = Prairie.PlaybackSettings.load(m.store).preferredSubtitleLanguage
+    sleepDeadline = 0
+    if carry <> invalid
+        subtitleLanguage = carry.subtitleLanguage
+        sleepDeadline = carry.sleepDeadline
+    else if launch.choices <> invalid and launch.choices.subtitleLanguage <> invalid
+        ' Picked on the detail page ("" is Off).
+        subtitleLanguage = launch.choices.subtitleLanguage
+    end if
     clearScreen()
     m.route = "player"
     m.playLaunch = launch
@@ -1170,16 +1338,26 @@ sub showPlayer(launch as object)
     if launch.startPosition <> invalid
         screen.startPosition = launch.startPosition
     end if
+    screen.subtitleLanguage = subtitleLanguage
+    screen.sleepDeadline = sleepDeadline
     screen.observeField("exitRequested", "onPlayerExit")
     screen.observeField("progressTick", "onPlayerProgressTick")
     screen.observeField("seekDelta", "onPlayerSeek")
+    screen.observeField("seekRequested", "onPlayerSeekRequested")
     screen.observeField("audioCycleRequested", "onPlayerAudioCycle")
+    screen.observeField("audioTrackRequested", "onPlayerAudioRequested")
+    screen.observeField("episodeRequested", "onPlayerEpisodeRequested")
     screen.observeField("qualityChangeRequested", "onPlayerQualityChange")
     screen.observeField("autoQualityRequested", "onPlayerAutoQuality")
     applyPlayerTrickplay(screen)
     m.screenHost.appendChild(screen)
     m.screen = screen
+    ' Focus now, not only once the stream arrives, so Back works while it
+    ' loads and when starting fails.
+    screen.callFunc("focusDefault")
     applyPlayerMarkers()
+    paintPlayerAudio()
+    startPlayerExtras()
     if m.qualityLadder = invalid
         fetchQualityLadderThenPlay()
     else
@@ -1228,8 +1406,20 @@ sub applyPlayerTrickplay(screen as object)
     end if
     version = activeWatchVersion()
     trickplay = Prairie.Trickplay.fromVersion(version)
+    if trickplay = invalid and m.session <> invalid and version <> invalid
+        requestPlayerTrickplay(version)
+    end if
+    token = invalid
+    if m.session <> invalid
+        token = m.session.accessToken
+    end if
+    setPlayerTrickplay(screen, trickplay, token)
+end sub
+
+' token signs the sheet URLs; invalid for ones that carry their own (v2).
+sub setPlayerTrickplay(screen as object, trickplay as dynamic, token as dynamic)
     if trickplay = invalid or m.session = invalid
-        screen.trickplay = trickplay
+        screen.trickplay = invalid
         return
     end if
     sheets = []
@@ -1242,7 +1432,7 @@ sub applyPlayerTrickplay(screen as object)
             nextSheet.index = sheet.index as integer
         end if
         if sheet.url <> invalid and (sheet.url as string).len() > 0
-            nextSheet.url = Prairie.Url.buildStreamUrl(m.session.serverUrl, sheet.url as string, m.session.accessToken, invalid)
+            nextSheet.url = Prairie.Url.buildStreamUrl(m.session.serverUrl, sheet.url as string, token, invalid)
         end if
         sheets.push(nextSheet)
     end for
@@ -1261,12 +1451,20 @@ sub applyPlayerMarkers()
         timeline = Prairie.Markers.timelineFrom(m.playLaunch.watch)
     end if
     m.screen.markerSegments = timeline
+    upNext = Prairie.Markers.upNextTimelineFrom(activeWatchVersion())
+    if upNext.count() = 0 and m.playLaunch <> invalid
+        upNext = Prairie.Markers.upNextTimelineFrom(m.playLaunch.watch)
+    end if
+    m.screen.upNextSegments = upNext
     m.markersFileId = -1
     if m.session = invalid or m.playLaunch = invalid or m.playLaunch.fileId = invalid
         return
     end if
-    m.markersFileId = m.playLaunch.fileId as integer
-    m.markersTask.control = "STOP"
+    ' file_id may arrive as text ("4994"); the markers path needs the number.
+    m.markersFileId = Prairie.Playback.fileIdNumber(m.playLaunch.fileId)
+    if m.markersFileId < 0
+        return
+    end if
     m.markersTask.request = Prairie.Api.buildRequest(Prairie.Api.sessionOptions(m.session), Prairie.Markers.filesPath(m.markersFileId), "GET")
     m.markersTask.control = "RUN"
 end sub
@@ -1286,6 +1484,10 @@ sub onMarkersResponse()
     timeline = Prairie.Markers.timelineFrom(response.data)
     if timeline.count() > 0
         m.screen.markerSegments = timeline
+    end if
+    upNext = Prairie.Markers.upNextTimelineFrom(response.data)
+    if upNext.count() > 0
+        m.screen.upNextSegments = upNext
     end if
 end sub
 
@@ -1452,13 +1654,14 @@ sub sendPlaybackStart()
         forcedPlayMethod: forced,
         qualityPreference: settings.preferredQuality,
         startPosition: m.playLaunch.startPosition,
-        audioTrackIndex: rememberedAudioIndex(),
+        audioTrackIndex: launchAudioIndex(),
         installationId: m.playbackInstallationId
     })
     m.playbackStartBody = body
     requestBody = ParseJson(body)
     if requestBody <> invalid and requestBody.playback_attempt_id <> invalid
         m.playbackAttemptId = requestBody.playback_attempt_id as string
+        m.pendingQualityPreference = requestBody.quality_preference as string
     else
         m.playbackAttemptId = invalid
     end if
@@ -1480,6 +1683,14 @@ function playLaunchSeriesId() as string
 end function
 
 ' Audio index remembered for this series, matched by language (android #680).
+' The track picked on the detail page, else the series' remembered track.
+function launchAudioIndex() as dynamic
+    if m.playLaunch <> invalid and m.playLaunch.choices <> invalid and m.playLaunch.choices.audioIndex <> invalid
+        return m.playLaunch.choices.audioIndex
+    end if
+    return rememberedAudioIndex()
+end function
+
 function rememberedAudioIndex() as dynamic
     seriesId = playLaunchSeriesId()
     if seriesId.len() = 0
@@ -1579,14 +1790,30 @@ sub applyPlayerStream(playback as object)
     end if
     streamUrl = Prairie.Playback.resolveStreamUrl(m.session.serverUrl, playback, m.session.accessToken)
     m.screen.streamFormat = Prairie.Playback.detectStreamFormat(playback)
+    info = playback.playback_info
+    if info <> invalid
+        print "[playback] method "; playback.play_method; " protocol "; info.stream_type; " container "; info.container; " format "; m.screen.streamFormat; " video "; info.video_codec; " audio "; info.audio_codec
+    end if
     m.screen.busy = false
     if playback.effective_height <> invalid
         m.screen.effectiveHeight = playback.effective_height as integer
+    end if
+    if playback.is_protocol_v3 = true
+        ' The stream may start partway into the file: the plan says where.
+        m.screen.timeline = playback.timeline
+        m.screen.startPosition = playback.timeline.playerStart
+        m.screen.canReanchor = playback.supports_seek_reanchor
+        m.screen.mediaDuration = 0
+        if playback.duration_seconds <> invalid
+            m.screen.mediaDuration = playback.duration_seconds
+        end if
+        print "[playback] origin "; playback.timeline.origin; " start "; playback.timeline.playerStart; " length "; m.screen.mediaDuration; " reanchor "; m.screen.canReanchor
     end if
     m.screen.streamUrl = streamUrl
     m.screen.activeQualityId = m.activeQualityId
     refreshPlayerQualityOptions()
     paintPlayerStats()
+    paintPlayerAudio()
     m.screen.callFunc("focusDefault")
 end sub
 
@@ -1661,6 +1888,7 @@ sub loadProfiles()
         return
     end if
     m.pending = "profiles"
+    publishAssetBase()
     m.screen.busy = true
     m.httpTask.request = Prairie.Api.buildRequest({
         serverUrl: m.auth.serverUrl,
@@ -1713,6 +1941,14 @@ function buildCatalogQuery(append as boolean) as object
         query.type = m.browseTab.catalogType
     else if m.route = "library" and m.browseLibrary <> invalid
         query.libraryId = m.browseLibrary.id
+        ' The page's sort chips (and Series / Episodes for a series library).
+        if m.screen <> invalid and m.screen.hasField("sortKey")
+            query.sort = m.screen.sortKey
+            query.order = m.screen.sortOrder
+            if m.screen.typeFilter.len() > 0
+                query.type = m.screen.typeFilter
+            end if
+        end if
     else if m.route = "collection" and m.browseCollection <> invalid
         query.collectionId = m.browseCollection.id
         if m.browseCollection.library_id <> invalid
@@ -2006,9 +2242,31 @@ sub onOpenServers()
     showServerList("connect")
 end sub
 
-sub onConnectScanRequested()
-    showServerList("connect")
-    startDiscovery(true)
+' Add server: the address typed there is checked as Prairie before
+' sign-in opens for it.
+sub showAddServer()
+    clearScreen()
+    stopDiscovery()
+    m.route = "addServer"
+    screen = CreateObject("roSGNode", "AddServerScreen")
+    screen.observeField("submitRequest", "onAddServerSubmit")
+    screen.observeField("backRequested", "onAddServerBack")
+    m.screenHost.appendChild(screen)
+    m.screen = screen
+    screen.callFunc("focusDefault")
+end sub
+
+sub onAddServerSubmit()
+    req = m.screen.submitRequest
+    if m.route <> "addServer" or req = invalid or type(req.urls) <> "roArray" or req.urls.count() = 0
+        return
+    end if
+    startServerProbe("addServer", req.urls, "")
+end sub
+
+sub onAddServerBack()
+    m.serverProbe = invalid
+    showServerList(m.serverListBackRoute)
 end sub
 
 sub onServerScanRequested()
@@ -2016,15 +2274,14 @@ sub onServerScanRequested()
 end sub
 
 sub onServerAddManual()
-    stopDiscovery()
-    showConnect()
+    showAddServer()
 end sub
 
 sub onServerListBack()
     stopDiscovery()
     if m.serverListBackRoute = "home" and m.session <> invalid
         showHome()
-    else
+    else if Prairie.Persist.loadLastServerUrl(m.store).trim().len() > 0
         showConnect()
     end if
 end sub
@@ -2138,6 +2395,7 @@ sub onHomeNavRequested()
 end sub
 
 sub onOpenLibraries()
+    m.libraryTabId = ""
     showLibraries()
 end sub
 
@@ -2428,9 +2686,12 @@ sub onDetailPlayRequested()
         return
     end if
     m.pending = "watchForPlay"
+    ' The viewer's audio / subtitle / version picks and Start Over ride along.
     m.playLaunch = {
         contentId: launchReq.contentId,
-        title: launchReq.title
+        title: launchReq.title,
+        fromStart: launchReq.fromStart = true,
+        choices: detailPlayChoices(launchReq.contentId)
     }
     m.screen.busy = true
     path = Prairie.Watch.watchPath(launchReq.contentId)
@@ -2481,6 +2742,17 @@ sub onPlayerSeek()
     reportPlayerProgress(true)
 end sub
 
+' A seek past what the playing stream holds: a new stream from there.
+sub onPlayerSeekRequested()
+    if m.session = invalid or m.playbackSession = invalid or m.screen = invalid
+        return
+    end if
+    m.pending = "seekReplan"
+    body = Prairie.Playback.buildSeekReplanBody(m.playbackSession, m.screen.seekRequested)
+    m.httpTask.request = Prairie.Api.buildRequest(Prairie.Api.sessionOptions(m.session), Prairie.Playback.replanPath(m.playbackSession.session_id as string), "POST", body)
+    m.httpTask.control = "RUN"
+end sub
+
 sub onPlayerAudioCycle()
     if m.session = invalid or m.playbackSession = invalid or m.screen = invalid
         return
@@ -2501,6 +2773,23 @@ sub onPlayerAudioCycle()
     if nextIndex >= tracks.count()
         nextIndex = 0
     end if
+    selectAudioTrack(nextIndex)
+end sub
+
+' Switch to audio track index (the * cycle and the player's audio picker).
+sub selectAudioTrack(index as integer)
+    if m.session = invalid or m.playbackSession = invalid or m.screen = invalid
+        return
+    end if
+    version = activeWatchVersion()
+    if version = invalid or version.audio_tracks = invalid or version.audio_tracks.count() < 2
+        m.screen.errorText = "No alternate audio tracks"
+        return
+    end if
+    if index < 0 or index >= version.audio_tracks.count()
+        return
+    end if
+    nextIndex = index
     m.audioTrackIndex = nextIndex
     sid = m.playbackSession.session_id as string
     if m.playbackSession.is_protocol_v3 = true
@@ -2510,6 +2799,7 @@ sub onPlayerAudioCycle()
         if m.activeQualityId <> invalid and (m.activeQualityId as string).len() > 0
             quality = m.activeQualityId as string
         end if
+        m.pendingQualityPreference = quality
         body = Prairie.Playback.buildAudioReplanBody(m.playbackSession, nextIndex, quality, m.screen.positionSeconds)
         m.httpTask.request = Prairie.Api.buildRequest(Prairie.Api.sessionOptions(m.session), Prairie.Playback.replanPath(sid), "POST", body)
         m.httpTask.control = "RUN"
@@ -2649,6 +2939,17 @@ sub onCatalogLoadMore()
     loadCatalogPage(true)
 end sub
 
+' A library page's sort or type chip changed: read its first page again.
+sub onCatalogQueryChanged()
+    if m.pending <> ""
+        return
+    end if
+    m.catalogItems = []
+    m.catalogSnapshot = ""
+    m.catalogHasMore = false
+    loadCatalogPage(false)
+end sub
+
 sub onSearchSubmit()
     query = m.screen.submitQuery
     if query = invalid
@@ -2694,6 +2995,9 @@ sub applyCatalogPage(page as object, append as boolean)
         m.catalogSnapshot = page.snapshot
     end if
     if m.screen <> invalid
+        if m.screen.hasField("total")
+            m.screen.total = page.total
+        end if
         m.screen.items = m.catalogItems
         m.screen.hasMore = m.catalogHasMore
         m.screen.busy = false
@@ -2818,6 +3122,10 @@ sub onHttpResponse()
     response = m.httpTask.response
     pending = m.pending
     m.pending = ""
+    ' A reply for a request that was abandoned (screen changed) is dropped.
+    if pending = ""
+        return
+    end if
 
     chainingCollections = pending = "collectionsLibraries" or pending = "libraryCollections"
     chainingDiscover = pending = "discoverProbe"
@@ -2888,6 +3196,12 @@ sub onHttpResponse()
             sendPlaybackStart()
             return
         end if
+        if pending = "seekReplan"
+            if m.screen <> invalid and m.route = "player"
+                m.screen.seekFailed = "Could not skip there"
+            end if
+            return
+        end if
         if pending = "audioReplan"
             if m.playbackSession <> invalid and m.playbackSession.audio_track_index <> invalid
                 m.audioTrackIndex = m.playbackSession.audio_track_index as integer
@@ -2895,6 +3209,7 @@ sub onHttpResponse()
             if m.screen <> invalid
                 m.screen.errorText = "Could not switch audio"
             end if
+            paintPlayerAudio()
             return
         end if
         if (pending = "playbackStart" or pending = "playbackReplan") and m.playbackRoute = "v2" and (status = 404 or status = 405)
@@ -3180,7 +3495,7 @@ sub onHttpResponse()
         if watch.versions = invalid
             watch.versions = []
         end if
-        fileId = Prairie.Watch.selectPlaybackFileId(watch)
+        fileId = launchFileId(watch)
         if fileId = invalid
             m.screen.errorText = "No playable file for this title"
             return
@@ -3189,24 +3504,41 @@ sub onHttpResponse()
         if watch.title <> invalid and (watch.title as string).len() > 0
             title = watch.title as string
         end if
+        ' Start Over sends an explicit 0; no position asks the server to resume.
+        startPosition = Prairie.Playback.resumeSeconds(watch)
+        if m.playLaunch.fromStart = true
+            startPosition = 0
+        end if
         showPlayer({
-            fileId: fileId as integer,
+            fileId: fileId,
             title: title,
             contentId: m.playLaunch.contentId,
-            startPosition: Prairie.Playback.resumeSeconds(watch),
-            watch: watch
+            startPosition: startPosition,
+            watch: watch,
+            choices: m.playLaunch.choices
         })
     else if pending = "playbackCapabilities"
         m.playbackInstallationId = Prairie.Playback.installationIdFromCapabilities(response.data)
         sendPlaybackStart()
     else if pending = "playbackStart"
         playback = Prairie.Playback.normalizeStartResponse(response.data)
-        if playback = invalid or playback.session_id = invalid or playback.stream_url = invalid
-            m.screen.errorText = "Playback failed to start"
+        if playback = invalid or playback.session_id = invalid or playback.stream_url = invalid or (playback.stream_url as string).len() = 0
+            reason = Prairie.Playback.startFailureReason(response.data)
+            plan = invalid
+            if response.data <> invalid
+                plan = response.data.playback_plan
+            end if
+            if plan <> invalid
+                print "[playback] start without a stream: delivery "; plan.delivery; " reason "; reason; " plan keys "; FormatJson(plan.keys())
+            else if response.data <> invalid
+                print "[playback] start without a plan: keys "; FormatJson(response.data.keys())
+            end if
+            m.screen.errorText = Prairie.Playback.startFailureMessage(reason)
             return
         end if
         playback.installation_id = m.playbackInstallationId
         playback.progress_sequence = 0
+        playback.quality_preference = m.pendingQualityPreference
     if playback <> invalid and m.playbackAttemptId <> invalid
         playback.playback_attempt_id = m.playbackAttemptId
     end if
@@ -3242,15 +3574,26 @@ sub onHttpResponse()
             m.screen.errorText = "Could not change playback quality"
             return
         end if
+        replanned.quality_preference = m.pendingQualityPreference
         m.playbackSession = replanned
         m.screen.startPosition = m.screen.positionSeconds
         applyPlayerStream(replanned)
+    else if pending = "seekReplan"
+        replanned = Prairie.Playback.applyReplanResponse(m.playbackSession, response.data)
+        if replanned = invalid or replanned.stream_url = invalid or (replanned.stream_url as string).len() = 0
+            m.screen.seekFailed = "Could not skip there"
+            return
+        end if
+        m.playbackSession = replanned
+        applyPlayerStream(replanned)
+        reportPlayerProgress(true)
     else if pending = "audioReplan"
         replanned = Prairie.Playback.applyReplanResponse(m.playbackSession, response.data)
         if replanned = invalid or replanned.stream_url = invalid
             m.screen.errorText = "Could not switch audio"
             return
         end if
+        replanned.quality_preference = m.pendingQualityPreference
         m.playbackSession = replanned
         if replanned.audio_track_index <> invalid
             m.audioTrackIndex = replanned.audio_track_index as integer
@@ -3294,6 +3637,7 @@ sub onHttpResponse()
         end if
         m.screen.streamFormat = Prairie.Playback.detectStreamFormat(m.playbackSession)
         m.screen.streamUrl = Prairie.Playback.resolveStreamUrl(m.session.serverUrl, m.playbackSession, m.session.accessToken)
+        paintPlayerAudio()
         m.screen.errorText = "Audio track " + (m.audioTrackIndex + 1).toStr()
     else if pending = "liveChannels"
         channels = Prairie.LiveTv.channelsFromResponse(response.data)
@@ -3355,6 +3699,7 @@ sub onHttpResponse()
         screen.titleText = title
         screen.streamFormat = Prairie.LiveTv.liveStreamFormat(start)
         screen.startPosition = 0
+        screen.subtitleLanguage = Prairie.PlaybackSettings.load(m.store).preferredSubtitleLanguage
         screen.observeField("exitRequested", "onPlayerExit")
         screen.observeField("progressTick", "onPlayerProgressTick")
         m.screenHost.appendChild(screen)

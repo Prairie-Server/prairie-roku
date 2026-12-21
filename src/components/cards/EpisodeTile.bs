@@ -1,0 +1,68 @@
+sub init()
+    m.lift = m.top.findNode("lift")
+    m.shadow = m.top.findNode("shadow")
+    m.stillBase = m.top.findNode("stillBase")
+    m.fallbackIcon = m.top.findNode("fallbackIcon")
+    m.stillMask = m.top.findNode("stillMask")
+    m.still = m.top.findNode("still")
+    m.outline = m.top.findNode("outline")
+    m.caption = m.top.findNode("caption")
+    m.meta = m.top.findNode("meta")
+    m.caption.font = prairieFont(20)
+    m.meta.font = prairieFont(18)
+    m.still.observeField("loadStatus", "onStillStatus")
+end sub
+
+sub onItemContent()
+    content = m.top.itemContent
+    if content = invalid
+        return
+    end if
+    m.caption.text = content.title
+    m.meta.text = content.description
+    url = ""
+    if content.hdPosterUrl <> invalid
+        url = content.hdPosterUrl
+    end if
+    m.still.uri = url
+    m.fallbackIcon.visible = url.len() = 0
+end sub
+
+sub onStillStatus()
+    m.fallbackIcon.visible = m.still.loadStatus = "failed" or m.still.uri = ""
+end sub
+
+sub onLayout()
+    width = m.top.width
+    if width <= 0
+        return
+    end if
+    stillHeight = Int(width * 9 / 16)
+    m.lift.scaleRotateCenter = [width / 2, stillHeight / 2]
+    m.shadow.translation = [-64, -64 + 18]
+    m.shadow.width = width + 128
+    m.shadow.height = stillHeight + 128
+    m.stillBase.width = width
+    m.stillBase.height = stillHeight
+    m.outline.width = width
+    m.outline.height = stillHeight
+    m.stillMask.maskSize = [width, stillHeight]
+    m.still.width = width
+    m.still.height = stillHeight
+    m.fallbackIcon.translation = [Int((width - 42) / 2), Int((stillHeight - 42) / 2)]
+    m.caption.translation = [0, stillHeight + 9]
+    m.caption.width = width
+    m.meta.translation = [0, stillHeight + 39]
+    m.meta.width = width
+end sub
+
+sub onFocusChange()
+    amount = 0.0
+    if m.top.gridHasFocus
+        amount = m.top.focusPercent
+    end if
+    scale = 1 + 0.05 * amount
+    m.lift.scale = [scale, scale]
+    m.outline.opacity = 0.9 * amount
+    m.shadow.opacity = amount
+end sub

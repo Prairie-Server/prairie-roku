@@ -1,26 +1,23 @@
 import "pkg:/source/lib/Theme.bs"
 import "pkg:/source/lib/ArtworkUrl.bs"
+import "pkg:/source/lib/HomeCards.bs"
 import "pkg:/source/lib/WatchedState.bs"
 
 sub init()
-    colors = Prairie.Theme.colors()
-    m.top.findNode("backdrop").color = colors.bg
-    m.brand = m.top.findNode("brand")
     m.topNav = m.top.findNode("topNav")
-    m.eyebrowLabel = m.top.findNode("eyebrowLabel")
-    m.title = m.top.findNode("title")
+    m.backButton = m.top.findNode("backButton")
+    m.pageTitle = m.top.findNode("pageTitle")
+    m.lede = m.top.findNode("lede")
     m.errorLabel = m.top.findNode("errorLabel")
     m.statusLabel = m.top.findNode("statusLabel")
     m.rails = m.top.findNode("rails")
 
-    m.brand.text = Prairie.Theme.brandName()
-    m.brand.color = colors.amber
-    m.eyebrowLabel.color = colors.amber
-    m.title.color = colors.ink
-    m.errorLabel.color = colors.danger
-    m.statusLabel.color = colors.muted
+    m.lede.font = prairieFont(24)
+    m.errorLabel.font = prairieFont(21)
+    m.statusLabel.font = prairieFont(21)
+    m.rails.rowLabelFont = prairieDisplayFont(33)
+    layoutAppBar(m.backButton, m.pageTitle)
 
-    m.top.observeField("eyebrow", "onEyebrow")
     m.top.observeField("titleText", "onTitleText")
     m.top.observeField("navEntries", "onNavEntries")
     m.top.observeField("navSelectedId", "onNavEntries")
@@ -28,63 +25,31 @@ sub init()
     m.top.observeField("rows", "onRows")
     m.top.observeField("busy", "onStatus")
     m.top.observeField("statusText", "onStatus")
-    m.top.observeField("errorText", "onErrorText")
+    m.top.observeField("errorText", "onStatus")
     m.rails.observeField("rowItemSelected", "onItemSelected")
     m.topNav.observeField("activatedId", "onNavActivated")
-end sub
-
-sub onEyebrow()
-    m.eyebrowLabel.text = UCase(m.top.eyebrow)
+    onNavEntries()
 end sub
 
 sub onTitleText()
-    m.title.text = m.top.titleText
-end sub
-
-sub onErrorText()
-    m.errorLabel.text = m.top.errorText
-end sub
-
-sub onStatus()
-    if m.top.busy
-        m.statusLabel.text = "Loading…"
-    else
-        m.statusLabel.text = m.top.statusText
-    end if
+    m.pageTitle.text = m.top.titleText
 end sub
 
 function hasNav() as boolean
-    return m.top.navEntries <> invalid and m.top.navEntries.count() > 0
+    return hasNavEntries(m.top.navEntries)
 end function
 
-' Top bar tabs: the screen's entries plus the trailing profile entry; the
-' heading moves under the bar.
+' A shell tab shows the top bar; any other page the app bar.
 sub onNavEntries()
     shown = hasNav()
-    m.brand.visible = shown
     m.topNav.visible = shown
-    m.eyebrowLabel.visible = not shown
+    m.backButton.visible = not shown
+    m.pageTitle.visible = not shown
     if shown
-        m.title.translation = [80, 110]
-        m.title.font = "font:MediumBoldSystemFont"
-    else
-        m.title.translation = [80, 100]
-        m.title.font = "font:LargeBoldSystemFont"
+        m.topNav.entries = navEntriesWithProfile(m.top.navEntries, m.top.profileName)
+        m.topNav.selectedId = m.top.navSelectedId
     end if
-    if not shown
-        return
-    end if
-    entries = []
-    for each entry in m.top.navEntries
-        entries.push(entry)
-    end for
-    profileLabel = "Profile"
-    if m.top.profileName.len() > 0
-        profileLabel = m.top.profileName
-    end if
-    entries.push({ id: "profile", label: profileLabel })
-    m.topNav.entries = entries
-    m.topNav.selectedId = m.top.navSelectedId
+    onStatus()
 end sub
 
 sub onNavActivated()
@@ -96,10 +61,135 @@ sub onNavActivated()
     m.top.navRequested = entryId
 end sub
 
+' For You's lede (for_you_screen.dart), muted Sora 24.
+function ledeText() as string
+    if hasNav() and m.top.navSelectedId = "foryou"
+        return "Picks based on what you watch and love."
+    end if
+    return ""
+end function
+
+' The empty state, in the Tizen/webOS wording for For You and Calendar.
+function emptyText() as string
+    if hasNav() and m.top.navSelectedId = "foryou"
+        return "Nothing new to recommend right now."
+    else if hasNav() and m.top.navSelectedId = "calendar"
+        return "Nothing airing in the next two weeks."
+    end if
+    return m.top.statusText
+end function
+
+sub onStatus()
+    loading = m.top.busy
+    failed = m.top.errorText.len() > 0
+    m.errorLabel.text = m.top.errorText
+    lede = ""
+    if not loading and not failed
+        lede = ledeText()
+    end if
+    m.lede.text = lede
+    m.lede.visible = lede.len() > 0
+    if loading
+        m.statusLabel.text = "Loading…"
+    else if not hasRows() and not failed and m.top.statusText.len() > 0
+        m.statusLabel.text = emptyText()
+    else
+        m.statusLabel.text = ""
+    end if
+    placeContent()
+end sub
+
+' Under the top bar (or app bar): the lede, the error line, then the rows,
+' each row's Fraunces title 62 px (label and gap) above its cards.
+sub placeContent()
+    top = 129
+    if hasNav()
+        top = 144
+    end if
+    m.lede.translation = [36, top]
+    if m.lede.visible
+        top = top + 63
+    end if
+    m.errorLabel.translation = [36, top]
+    if m.errorLabel.text.len() > 0
+        top = top + 42
+    end if
+    m.rails.translation = [24, top + 62]
+end sub
+
+' A row of fitted logos (studios, networks, genres) is a brand row.
+function isBrandRow(items as dynamic) as boolean
+    if type(items) <> "roArray" or items.count() = 0
+        return false
+    end if
+    for each entry in items
+        if entry.fit <> true
+            return false
+        end if
+    end for
+    return true
+end function
+
+function textOf(entry as object, key as string) as string
+    value = entry[key]
+    if value = invalid
+        return ""
+    end if
+    return value.toStr()
+end function
+
+sub addCard(row as object, entry as object, brand as boolean)
+    node = row.createChild("ContentNode")
+    title = textOf(entry, "card_title")
+    if title.len() = 0
+        title = textOf(entry, "title")
+    end if
+    if title.len() = 0
+        title = "Title"
+    end if
+    node.title = title
+    art = textOf(entry, "poster_url")
+    if art.len() > 0
+        width = 200
+        if brand
+            width = 300
+        end if
+        art = Prairie.Artwork.preferred(art, width)
+    end if
+    node.hdPosterUrl = art
+    subtitle = ""
+    if entry.subtitle <> invalid
+        subtitle = textOf(entry, "subtitle")
+    else
+        subtitle = Prairie.HomeCards.subtitle(entry)
+    end if
+    badges = []
+    if type(entry.badges) = "roArray"
+        badges = entry.badges
+    end if
+    kind = "poster"
+    if brand
+        kind = "brand"
+    end if
+    node.addFields({
+        cardKind: kind,
+        subtitle: subtitle,
+        progress: Prairie.HomeCards.progress(entry),
+        badges: badges,
+        contentId: textOf(entry, "content_id"),
+        isExploreAll: false,
+        watched: Prairie.WatchedState.isWatched(entry),
+        favorite: Prairie.HomeCards.isFavorite(entry)
+    })
+end sub
+
 sub onRows()
     rows = m.top.rows
     content = CreateObject("roSGNode", "ContentNode")
-    if rows <> invalid
+    itemSizes = []
+    heights = []
+    spacings = []
+    if type(rows) = "roArray"
         for each source in rows
             row = content.createChild("ContentNode")
             title = ""
@@ -107,32 +197,35 @@ sub onRows()
                 title = source.title as string
             end if
             row.title = title
-            if source.items <> invalid
+            brand = isBrandRow(source.items)
+            if type(source.items) = "roArray"
                 for each entry in source.items
-                    node = row.createChild("ContentNode")
-                    itemTitle = "Title"
-                    if entry.title <> invalid
-                        itemTitle = entry.title as string
-                    end if
-                    node.title = itemTitle
-                    if entry.poster_url <> invalid
-                        node.hdPosterUrl = Prairie.Artwork.preferred(entry.poster_url as string, 200)
-                    end if
-                    contentId = ""
-                    if entry.content_id <> invalid
-                        contentId = entry.content_id as string
-                    end if
-                    node.addFields({ contentId: contentId, isExploreAll: false, watched: Prairie.WatchedState.isWatched(entry), fitPoster: entry.fit = true })
+                    addCard(row, entry, brand)
                 end for
             end if
             if source.browsable = true and source.id <> invalid
                 explore = row.createChild("ContentNode")
                 explore.title = m.top.exploreLabel
-                explore.addFields({ contentId: "", isExploreAll: true, rowId: source.id as string, rowTitle: title })
+                explore.addFields({ cardKind: "explore", contentId: "", isExploreAll: true, rowId: source.id as string, rowTitle: title })
             end if
+            ' Brand tiles: 280 x 158 (brand_card.dart) at 1.5x.
+            if brand
+                itemSizes.push([420, 237])
+                heights.push(261)
+            else
+                itemSizes.push([210, 438])
+                heights.push(462)
+            end if
+            spacings.push([24, 0])
         end for
     end if
+    if itemSizes.count() > 0
+        m.rails.rowItemSize = itemSizes
+        m.rails.rowHeights = heights
+        m.rails.rowItemSpacing = spacings
+    end if
     m.rails.content = content
+    onStatus()
 end sub
 
 function hasRows() as boolean
@@ -145,7 +238,7 @@ sub focusDefault()
     else if hasNav()
         m.topNav.callFunc("focusSelected")
     else
-        m.top.setFocus(true)
+        m.backButton.setFocus(true)
     end if
 end sub
 
@@ -198,18 +291,26 @@ function onKeyEvent(key as string, press as boolean) as boolean
     if not press
         return false
     end if
-    if key = "up" and hasNav() and m.rails.isInFocusChain()
-        m.topNav.callFunc("focusSelected")
+    if key = "up" and m.rails.isInFocusChain()
+        ' Reached only from the first row.
+        if hasNav()
+            m.topNav.callFunc("focusSelected")
+        else
+            m.backButton.setFocus(true)
+        end if
         return true
-    else if key = "down" and m.topNav.isInFocusChain()
+    else if key = "down" and (m.topNav.isInFocusChain() or m.backButton.hasFocus())
         if hasRows()
             m.rails.setFocus(true)
         end if
         return true
+    else if key = "OK" and m.backButton.hasFocus()
+        m.top.backRequested = true
+        return true
     else if key = "options"
         return requestCardOptions()
     else if key = "back"
-        if hasNav() and m.topNav.isInFocusChain() and hasRows()
+        if (m.topNav.isInFocusChain() or m.backButton.hasFocus()) and hasRows()
             m.rails.setFocus(true)
             return true
         end if

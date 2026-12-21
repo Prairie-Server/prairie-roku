@@ -1,0 +1,154 @@
+import "pkg:/source/lib/ApiClient.bs"
+import "pkg:/source/lib/Catalog.bs"
+
+' Card and hero wording for Home rows, as on Tizen/webOS (home_screen.dart,
+' catalog_item.dart). Items are /api/v2 catalog items.
+namespace Prairie.HomeCards
+
+    ' Continue Watching, Next Up and On Deck rows use landscape cards; every
+    ' other row uses posters.
+    function isLandscapeSection(sectionType as dynamic) as boolean
+        if sectionType = invalid
+            return false
+        end if
+        kind = LCase((sectionType as string).trim())
+        return kind = "continue_watching" or kind = "next_up" or kind = "on_deck"
+    end function
+
+    function textField(item as object, key as string) as string
+        value = item[key]
+        if value = invalid
+            return ""
+        end if
+        return (value.toStr()).trim()
+    end function
+
+    function numberField(item as object, key as string) as dynamic
+        value = item[key]
+        if value = invalid
+            return invalid
+        end if
+        if Prairie.Catalog.isNumber(value)
+            return value
+        end if
+        return invalid
+    end function
+
+    ' "S1E2" when both numbers are known, else "".
+    function episodeCode(item as object) as string
+        season = numberField(item, "season_number")
+        episode = numberField(item, "episode_number")
+        if season = invalid or episode = invalid
+            return ""
+        end if
+        return "S" + Int(season).toStr() + "E" + Int(episode).toStr()
+    end function
+
+    ' Poster subtitle: "Series · S1E2" for episodes, else "2024 · IMDb 7.8",
+    ' else the type. (Sora has no star glyph, so the rating says IMDb.)
+    function subtitle(item as object) as string
+        seriesTitle = textField(item, "series_title")
+        code = episodeCode(item)
+        if seriesTitle.len() > 0 and code.len() > 0
+            return seriesTitle + " · " + code
+        end if
+        bits = []
+        year = numberField(item, "year")
+        if year <> invalid and year > 0
+            bits.push(Int(year).toStr())
+        end if
+        rating = numberField(item, "rating_imdb")
+        if rating <> invalid and rating > 0
+            bits.push("IMDb " + oneDecimal(rating))
+        end if
+        if bits.count() > 0
+            return bits.join(" · ")
+        end if
+        return textField(item, "type")
+    end function
+
+    function oneDecimal(value as dynamic) as string
+        tenths = Int(value * 10 + 0.5)
+        return (tenths \ 10).toStr() + "." + (tenths mod 10).toStr()
+    end function
+
+    ' Landscape subtitle: "Series · S1E2" (or just the series), else subtitle().
+    function landscapeSubtitle(item as object) as string
+        seriesTitle = textField(item, "series_title")
+        if seriesTitle.len() = 0
+            return subtitle(item)
+        end if
+        code = episodeCode(item)
+        if code.len() > 0
+            return seriesTitle + " · " + code
+        end if
+        return seriesTitle
+    end function
+
+    ' "1h 5m left" from duration and position, or "" when either is missing.
+    function remainingLabel(item as object) as string
+        duration = numberField(item, "duration_seconds")
+        position = numberField(item, "position_seconds")
+        if duration = invalid or position = invalid
+            return ""
+        end if
+        remaining = duration - position
+        if remaining <= 0
+            return ""
+        end if
+        label = Prairie.Catalog.formatRuntime(Int(remaining / 60 + 0.5))
+        if label.len() = 0
+            return ""
+        end if
+        return label + " left"
+    end function
+
+    ' Fraction watched 0..1, or -1 when there is no position.
+    function progress(item as object) as float
+        duration = numberField(item, "duration_seconds")
+        position = numberField(item, "position_seconds")
+        if duration = invalid or position = invalid or duration <= 0
+            return -1
+        end if
+        fraction = position / duration
+        if fraction < 0
+            return 0
+        end if
+        if fraction > 1
+            return 1
+        end if
+        return fraction
+    end function
+
+    ' Landscape cards show progress only while partly watched.
+    function showsLandscapeProgress(fraction as float) as boolean
+        return fraction > 0.02 and fraction < 0.95
+    end function
+
+    function isFavorite(item as object) as boolean
+        state = item.user_state
+        return type(state) = "roAssociativeArray" and state.is_favorite = true
+    end function
+
+    ' Hero eyebrow: "Featured · 2 of 5", or "Featured" for one item.
+    function heroEyebrow(index as integer, count as integer) as string
+        if count <= 1
+            return "Featured"
+        end if
+        return "Featured · " + (index + 1).toStr() + " of " + count.toStr()
+    end function
+
+    ' The featured section (the hero's items), or invalid.
+    function featuredSection(sections as dynamic) as dynamic
+        if type(sections) <> "roArray"
+            return invalid
+        end if
+        for each section in sections
+            if section <> invalid and section.featured = true and type(section.items) = "roArray" and section.items.count() > 0
+                return section
+            end if
+        end for
+        return invalid
+    end function
+
+end namespace

@@ -1,0 +1,90 @@
+' Media time against the player's own clock (playback_session_api.dart
+' PlaybackTimeline). A resumed or copied stream starts at its origin, not at
+' the start of the file: media time = origin + player time. Some streams only
+' reach part of the file, so a seek outside them needs a new stream
+' (a seek_reanchor replan).
+namespace Prairie.Timeline
+
+    ' {origin, playerStart, windowStart, windowEnd, canSeekAnywhere} from a
+    ' plan's timeline. A window bound of -1 is not published. Without a plan
+    ' timeline the player's clock is media time and every seek is tried.
+    function fromPlan(timeline as dynamic) as object
+        result = {
+            origin: 0.0,
+            playerStart: 0.0,
+            windowStart: -1.0,
+            windowEnd: -1.0,
+            canSeekAnywhere: false
+        }
+        if type(timeline) <> "roAssociativeArray"
+            return result
+        end if
+        ' Older plans omit the offset; it has always equalled the origin.
+        origin = timeline.timeline_offset_seconds
+        if origin = invalid
+            origin = timeline.stream_origin_seconds
+        end if
+        result.origin = secondsOr(origin, 0.0)
+        result.playerStart = secondsOr(timeline.player_start_seconds, 0.0)
+        result.windowStart = secondsOr(timeline.seek_window_start_seconds, -1.0)
+        result.windowEnd = secondsOr(timeline.seek_window_end_seconds, -1.0)
+        result.canSeekAnywhere = timeline.can_seek_anywhere = true
+        return result
+    end function
+
+    function secondsOr(value as dynamic, fallback as float) as float
+        kind = LCase(type(value))
+        if instr(1, kind, "int") = 0 and instr(1, kind, "float") = 0 and instr(1, kind, "double") = 0
+            return fallback
+        end if
+        seconds = value + 0.0
+        if seconds < 0
+            return fallback
+        end if
+        return seconds
+    end function
+
+    ' Whether the playing stream can serve a seek to target (media time). An
+    ' open window reaches as far as the stream has been produced.
+    function canSeekLocally(timeline as object, target as float, producedEnd as float) as boolean
+        if target < timeline.origin
+            return false
+        end if
+        if timeline.canSeekAnywhere
+            return true
+        end if
+        if timeline.windowStart < 0 and timeline.windowEnd < 0
+            return true
+        end if
+        if target < timeline.windowStart
+            return false
+        end if
+        if timeline.windowEnd >= 0
+            return target <= timeline.windowEnd
+        end if
+        return target <= producedEnd
+    end function
+
+    ' The file's length: the plan's when it knows it, else as far as the
+    ' stream reaches.
+    function duration(sourceSeconds as float, origin as float, playerSeconds as float) as float
+        if sourceSeconds > 0
+            return sourceSeconds
+        end if
+        if playerSeconds <= 0
+            return 0.0
+        end if
+        return origin + playerSeconds
+    end function
+
+    function clamp(target as float, durationSeconds as float) as float
+        if target < 0
+            return 0.0
+        end if
+        if durationSeconds > 0 and target > durationSeconds
+            return durationSeconds
+        end if
+        return target
+    end function
+
+end namespace

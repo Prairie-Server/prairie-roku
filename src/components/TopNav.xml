@@ -1,8 +1,11 @@
 <?xml version="1.0" encoding="utf-8" ?>
 <!--
-  Fixed top bar: Search, Home, library-type entries, Live TV, then the
-  profile entry (built by Prairie.Nav.topEntries plus the screen). Left/Right
-  move, OK activates; Down is left to the screen so it can return to content.
+  The top bar, as on Tizen/webOS (widgets/shell_nav.dart) at 1.5x: a 108 px
+  translucent strip with the Prairie mark and PRAIRIE, then the tabs (icon and
+  label pills: amber when active, light with an amber ring when focused), and
+  the profile avatar on the right. Entries come from Prairie.Nav.topEntries
+  plus the screen's trailing "profile" entry, which is drawn as the avatar.
+  Left/Right move, OK activates; Down is left to the screen.
 -->
 <component name="TopNav" extends="Group">
     <interface>
@@ -12,7 +15,21 @@
         <function name="focusSelected" />
     </interface>
     <script type="text/brightscript" uri="TopNav.bs" />
+    <script type="text/brightscript" uri="pkg:/components/Fonts.bs" />
     <children>
-        <LayoutGroup id="row" layoutDirection="horiz" itemSpacings="[12]" />
+        <Rectangle id="bar" width="1920" height="108" color="0x0C1016B8" />
+        <Rectangle id="barLine" translation="[0, 106]" width="1920" height="2" color="0xF3EFE614" />
+        <MaskGroup id="markMask" maskUri="pkg:/images/ui/mask-mark.png" maskSize="[60, 60]" translation="[36, 24]">
+            <Poster uri="pkg:/images/prairie-mark.png" width="60" height="60" />
+        </MaskGroup>
+        <Label id="wordmark" text="PRAIRIE" translation="[114, 24]" height="60" vertAlign="center" color="0xE0A84AFF" />
+        <!-- Tabs centred on the bar, between the wordmark and the avatar. -->
+        <LayoutGroup id="row" translation="[960, 25]" layoutDirection="horiz" horizAlignment="center" itemSpacings="[6]" />
+        <Group id="avatar" translation="[1824, 27]">
+            <Poster id="avatarRing" uri="pkg:/images/icons/circle.png" translation="[-6, -6]" width="66" height="66" blendColor="0xF0C574FF" visible="false" />
+            <Poster uri="pkg:/images/icons/circle.png" width="54" height="54" blendColor="0xE0A84AFF" opacity="0.35" />
+            <Poster uri="pkg:/images/icons/circle.png" translation="[3, 3]" width="48" height="48" blendColor="0x222B38FF" />
+            <Poster id="avatarIcon" uri="pkg:/images/icons/person.png" translation="[13, 13]" width="28" height="28" blendColor="0x9AA3B2FF" />
+        </Group>
     </children>
 </component>

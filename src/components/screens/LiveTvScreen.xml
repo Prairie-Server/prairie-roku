@@ -1,4 +1,16 @@
 <?xml version="1.0" encoding="utf-8" ?>
+<!--
+  Live TV, as on Tizen/webOS (screens/live_tv_screen.dart) at 1.5x: the nav
+  bar (Live TV active), the Channels / Guide / Recordings tab pills, a status
+  line, then the active tab's list (LiveTvRow in a one-column MarkupGrid):
+  channels with what is on now, the guide's Now / Next for every channel, or
+  the recordings.
+
+  Focus: the active list (its tab when the list is empty); Up from the list's
+  first row to the tabs, Up from the tabs to the nav bar. Info cycles tabs,
+  Replay records the focused channel's programme (or cancels the focused
+  recording), Options opens Settings.
+-->
 <component name="LiveTvScreen" extends="Group">
     <interface>
         <field id="channels" type="array" />
@@ -8,6 +20,9 @@
         <field id="busy" type="bool" value="false" />
         <field id="errorText" type="string" value="" />
         <field id="statusText" type="string" value="" />
+        <field id="navEntries" type="array" />
+        <field id="profileName" type="string" value="" />
+        <field id="navRequested" type="string" value="" alwaysNotify="true" />
         <field id="selectedChannel" type="assocarray" />
         <field id="recordProgram" type="assocarray" />
         <field id="selectedRecording" type="assocarray" />
@@ -18,130 +33,56 @@
         <function name="focusDefault" />
     </interface>
     <script type="text/brightscript" uri="LiveTvScreen.bs" />
+    <script type="text/brightscript" uri="pkg:/components/Fonts.bs" />
     <children>
-        <Rectangle id="backdrop" width="1920" height="1080" color="0x141820FF" />
-        <Label
-            id="eyebrow"
-            text="BROADCAST"
-            translation="[80, 60]"
-            color="0xE0A84AFF"
-            font="font:SmallBoldSystemFont"
-        />
-        <Label
-            id="title"
-            text="Live TV"
-            translation="[80, 110]"
-            color="0xF3EFE6FF"
-            font="font:LargeBoldSystemFont"
-        />
-        <Label
-            id="statusLabel"
-            text=""
-            translation="[80, 200]"
-            width="1400"
-            color="0x9AA3B2FF"
-            font="font:MediumSystemFont"
-        />
-        <Label
-            id="errorLabel"
-            text=""
-            translation="[80, 250]"
-            width="1400"
-            color="0xE07070FF"
-            font="font:SmallSystemFont"
-        />
-        <Group id="sectionBar" translation="[80, 300]">
-            <Label
-                id="sectionChannels"
-                text="Channels"
-                color="0xF3EFE6FF"
-                font="font:MediumBoldSystemFont"
-            />
-            <Label
-                id="sectionGuide"
-                text="Guide"
-                translation="[220, 0]"
-                color="0x9AA3B2FF"
-                font="font:MediumSystemFont"
-            />
-            <Label
-                id="sectionRecordings"
-                text="Recordings"
-                translation="[380, 0]"
-                color="0x9AA3B2FF"
-                font="font:MediumSystemFont"
-            />
+        <Poster id="backdrop" uri="pkg:/images/ui/page-bg.png" width="1920" height="1080" />
+
+        <Group id="tabs" translation="[36, 138]">
+            <PrairieChip id="tabChannels" look="tab" text="Channels" />
+            <PrairieChip id="tabGuide" look="tab" text="Guide" />
+            <PrairieChip id="tabRecordings" look="tab" text="Recordings" />
         </Group>
-        <Group id="channelsPanel">
-            <Label
-                id="nowLabel"
-                text=""
-                translation="[80, 360]"
-                width="1600"
-                color="0xF3EFE6FF"
-                font="font:MediumSystemFont"
-            />
-            <Label
-                id="nextLabel"
-                text=""
-                translation="[80, 410]"
-                width="1600"
-                color="0x9AA3B2FF"
-                font="font:SmallSystemFont"
-            />
-            <RowList
-                id="channelList"
-                translation="[40, 480]"
-                itemSize="[1840, 140]"
-                rowItemSize="[[420, 120]]"
-                numRows="3"
-                itemSpacing="[20, 20]"
-                rowItemSpacing="[[20, 0]]"
-                showRowLabel="[false]"
-                drawFocusFeedback="true"
-            />
-        </Group>
-        <Group id="guidePanel" visible="false">
-            <Label
-                id="guideHeader"
-                text=""
-                translation="[80, 360]"
-                width="1600"
-                color="0xF3EFE6FF"
-                font="font:MediumSystemFont"
-            />
-            <RowList
-                id="guideList"
-                translation="[40, 420]"
-                itemSize="[1840, 560]"
-                rowItemSize="[[1760, 72]]"
-                numRows="7"
-                itemSpacing="[0, 8]"
-                rowItemSpacing="[[0, 0]]"
-                showRowLabel="[false]"
-                drawFocusFeedback="true"
-            />
-        </Group>
-        <Group id="recordingsPanel" visible="false">
-            <Label
-                id="recordingsHeader"
-                text="My Recordings"
-                translation="[80, 360]"
-                width="1600"
-                color="0xF3EFE6FF"
-                font="font:MediumSystemFont"
-            />
-            <RowList
-                id="recordingsList"
-                translation="[40, 420]"
-                itemSize="[1840, 560]"
-                rowItemSize="[[1760, 72]]"
-                numRows="7"
-                itemSpacing="[0, 8]"
-                rowItemSpacing="[[0, 0]]"
-                showRowLabel="[false]"
-                drawFocusFeedback="true"
-            />
-        </Group>
+
+        <Label id="statusLabel" text="" translation="[36, 216]" width="1848" height="30" color="0xE0A84AFF" />
+        <Label id="errorLabel" text="" translation="[36, 252]" width="1848" height="30" color="0xE07070FF" />
+
+        <MarkupGrid
+            id="channelList"
+            translation="[36, 294]"
+            itemComponentName="LiveTvRow"
+            itemSize="[1848, 138]"
+            itemSpacing="[0, 12]"
+            numColumns="1"
+            numRows="5"
+            drawFocusFeedback="false"
+            vertFocusAnimationStyle="floatingFocus"
+        />
+        <MarkupGrid
+            id="guideList"
+            translation="[36, 294]"
+            itemComponentName="LiveTvRow"
+            itemSize="[1848, 144]"
+            itemSpacing="[0, 18]"
+            numColumns="1"
+            numRows="4"
+            drawFocusFeedback="false"
+            vertFocusAnimationStyle="floatingFocus"
+            visible="false"
+        />
+        <MarkupGrid
+            id="recordingsList"
+            translation="[36, 294]"
+            itemComponentName="LiveTvRow"
+            itemSize="[1848, 138]"
+            itemSpacing="[0, 12]"
+            numColumns="1"
+            numRows="5"
+            drawFocusFeedback="false"
+            vertFocusAnimationStyle="floatingFocus"
+            visible="false"
+        />
+        <Label id="emptyLabel" text="" translation="[0, 600]" width="1920" horizAlign="center" color="0x9AA3B2FF" visible="false" />
+
+        <TopNav id="topNav" />
     </children>
 </component>

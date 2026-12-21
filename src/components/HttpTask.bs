@@ -1,17 +1,90 @@
 import "pkg:/source/lib/ApiClient.bs"
 
 sub init()
-    m.top.functionName = "runRequest"
+    m.top.functionName = "runTask"
 end sub
 
-sub runRequest()
-    request = m.top.request
+sub runTask()
+    if not m.top.persistent
+        m.top.response = performRequest(m.top.request)
+        return
+    end if
+    serveRequests()
+end sub
+
+' A persistent task serves the request set before RUN, then each new one as
+' it is set.
+' - Default: the newest request wins, as with a one-shot task. Requests set
+'   while one runs collapse to the last, and the running one's result is
+'   dropped as stale.
+' - everyRequest: every request is sent, in order, and every result is
+'   published (progress reports, playback stop, live heartbeats: none may be
+'   lost).
+' control = "STOP" ends the loop, so a later RUN never leaves two loops
+' answering the same request.
+sub serveRequests()
+    port = CreateObject("roMessagePort")
+    m.top.observeField("request", port)
+    m.top.observeField("control", port)
+    queue = []
+    if m.top.request <> invalid
+        queue.push(m.top.request)
+    end if
+    while true
+        if queue.count() > 0
+            result = performRequest(queue.shift())
+            arrived = drainRequests(port)
+            if arrived = invalid
+                return
+            end if
+            stale = false
+            for each request in arrived
+                if m.top.everyRequest
+                    queue.push(request)
+                else
+                    queue = [request]
+                    stale = true
+                end if
+            end for
+            if not stale
+                m.top.response = result
+            end if
+        else
+            msg = wait(0, port)
+            if type(msg) = "roSGNodeEvent"
+                if msg.getField() = "request"
+                    queue.push(msg.getData())
+                else if msg.getField() = "control" and LCase(msg.getData() as string) = "stop"
+                    return
+                end if
+            end if
+        end if
+    end while
+end sub
+
+' Requests set while one was running, oldest first; invalid on a stop.
+function drainRequests(port as object) as dynamic
+    arrived = []
+    msg = port.getMessage()
+    while msg <> invalid
+        if type(msg) = "roSGNodeEvent"
+            if msg.getField() = "request"
+                arrived.push(msg.getData())
+            else if msg.getField() = "control" and LCase(msg.getData() as string) = "stop"
+                return invalid
+            end if
+        end if
+        msg = port.getMessage()
+    end while
+    return arrived
+end function
+
+function performRequest(request as dynamic) as object
     if request = invalid or request.url = invalid
-        m.top.response = {
+        return {
             ok: false,
             error: Prairie.Api.createError("Missing request URL", 0, "invalid_request")
         }
-        return
     end if
 
     transfer = CreateObject("roUrlTransfer")
@@ -51,29 +124,26 @@ sub runRequest()
     end if
 
     if not sent
-        m.top.response = {
+        return {
             ok: false,
             error: Prairie.Api.createError("Failed to start HTTP request", 0, "send_failed")
         }
-        return
     end if
 
     msg = wait(timeoutMs, port)
     if msg = invalid
         transfer.asyncCancel()
-        m.top.response = {
+        return {
             ok: false,
             error: Prairie.Api.createError("Request timed out", 408, "timeout")
         }
-        return
     end if
 
     if type(msg) <> "roUrlEvent"
-        m.top.response = {
+        return {
             ok: false,
             error: Prairie.Api.createError("Unexpected HTTP event", 0, "bad_event")
         }
-        return
     end if
 
     status = msg.getResponseCode()
@@ -83,18 +153,17 @@ sub runRequest()
         if bodyText <> invalid and bodyText.len() > 0 and status <> 204
             data = ParseJson(bodyText)
         end if
-        m.top.response = {
+        return {
             ok: true,
             status: status,
             data: data,
             bodyText: bodyText
         }
-        return
     end if
 
     parsed = Prairie.Api.parseErrorBody(status, msg.getFailureReason(), bodyText)
-    m.top.response = {
+    return {
         ok: false,
         error: Prairie.Api.createError(parsed.message, parsed.status, parsed.code, parsed.body)
     }
-end sub
+end function

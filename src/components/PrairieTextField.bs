@@ -1,0 +1,27 @@
+import "pkg:/source/lib/Theme.bs"
+
+sub init()
+    colors = Prairie.Theme.colors()
+    m.fill = m.top.findNode("fill")
+    m.ring = m.top.findNode("ring")
+    m.box = m.top.findNode("box")
+    m.fill.blendColor = colors.bgSoft
+    m.ring.blendColor = colors.ring
+    m.box.textColor = colors.ink
+    m.box.hintTextColor = colors.muted
+    m.top.focusable = true
+    m.top.observeField("focusedChild", "onFocusChange")
+    onWidth()
+end sub
+
+sub onWidth()
+    width = m.top.width
+    m.fill.width = width
+    m.ring.width = width
+    m.box.width = width
+end sub
+
+' The ring shows while this field has focus.
+sub onFocusChange()
+    m.ring.visible = m.top.hasFocus()
+end sub

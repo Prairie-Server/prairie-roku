@@ -29,6 +29,22 @@ namespace tests
             m.assertEqual(tp.sheets.count(), 1)
         end sub
 
+        @it("reads v2 previews, with fractional intervals")
+        sub _()
+            m.assertEqual(Prairie.Trickplay.watchPath("episode:a b", "42"), "/api/v2/watch/episode%3Aa%20b/trickplay?file_id=42")
+            tp = Prairie.Trickplay.fromResponse({ file_id: "42", interval_ms: 2500, thumbnail_width: 300, thumbnail_height: 126, tile_columns: 10, tile_rows: 10, thumbnail_count: 250, sheets: [{ index: 0, url: "/s0.jpg" }, { index: 1, url: "/s1.jpg" }, { index: 2, url: "/s2.jpg" }] })
+            m.assertEqual(tp.interval_seconds, 2.5)
+            m.assertEqual(tp.width, 300)
+            tile = Prairie.Trickplay.resolveTile(tp, 257.6)
+            m.assertEqual(tile.url, "/s1.jpg")
+            m.assertEqual(tile.tileIndex, 103)
+            m.assertEqual(tile.offsetX, 900)
+            m.assertInvalid(Prairie.Trickplay.fromResponse(invalid))
+            m.assertInvalid(Prairie.Trickplay.fromResponse({ thumbnail_count: 0, sheets: [] }))
+            m.assertEqual(Prairie.Trickplay.intervalOr(invalid, 10.0), 10.0)
+            m.assertEqual(Prairie.Trickplay.intervalOr(0, 10.0), 10.0)
+        end sub
+
         @describe("resolveTile")
         @it("maps scrub time to sheet pixel offsets")
         sub _()
@@ -72,6 +88,10 @@ namespace tests
             m.assertEqual(Prairie.Trickplay.formatSeekTime(3661), "1:01:01")
             m.assertEqual(Prairie.Trickplay.formatSeekTime(-3), "0:00")
             m.assertEqual(Prairie.Trickplay.formatSeekTime(9), "0:09")
+            m.assertEqual(Prairie.Trickplay.formatSeekTime(37), "0:37")
+            m.assertEqual(Prairie.Trickplay.formatSeekTime(1799), "29:59")
+            m.assertEqual(Prairie.Trickplay.formatSeekTime(1800), "30:00")
+            m.assertEqual(Prairie.Trickplay.formatSeekTime(5400), "1:30:00")
         end sub
 
         @it("rejects empty sheet urls and clamps negative scrub time")
@@ -114,7 +134,7 @@ namespace tests
                     sheets: [{ index: 0, url: "/s.jpg" }]
                 }
             })
-            m.assertEqual(defaults.interval_seconds, 10)
+            m.assertEqual(defaults.interval_seconds, 10.0)
             m.assertEqual(defaults.width, 320)
         end sub
 

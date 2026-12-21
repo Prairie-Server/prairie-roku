@@ -1,0 +1,202 @@
+namespace Prairie.EpisodeNav
+
+    ' The playing episode's neighbourhood, as on Tizen/webOS
+    ' (catalog_api.dart loadSeriesContext, models/episode.dart): the current
+    ' season plus the nearest regular season before and after, merged into
+    ' playable episodes in airing order. Previous / next are the neighbours
+    ' of the playing content_id.
+
+    ' A whole number from a JSON number or numeric text; -1 otherwise.
+    function wholeNumber(value as dynamic) as integer
+        kind = type(value)
+        if kind = "roString" or kind = "String"
+            text = (value as string).trim()
+            if text.len() = 0
+                return -1
+            end if
+            number = text.toInt()
+            if number.toStr() <> text
+                return -1
+            end if
+            return number
+        end if
+        if kind = "roInt" or kind = "Integer" or kind = "roInteger" or kind = "LongInteger" or kind = "roLongInteger" or kind = "roFloat" or kind = "Float" or kind = "roDouble" or kind = "Double"
+            return Int(value)
+        end if
+        return -1
+    end function
+
+    ' An id or title as text: strings trimmed, whole numbers written out.
+    function textValue(value as dynamic) as string
+        kind = type(value)
+        if kind = "roString" or kind = "String"
+            return (value as string).trim()
+        end if
+        number = wholeNumber(value)
+        if number >= 0
+            return number.toStr()
+        end if
+        return ""
+    end function
+
+    ' {seriesId, seasonNumber, contentId} for an episode launch, else invalid
+    ' (movies, extras, and episodes without a season).
+    function launchContext(watch as dynamic, contentId as dynamic) as dynamic
+        if type(watch) <> "roAssociativeArray"
+            return invalid
+        end if
+        seriesId = textValue(watch.series_id)
+        season = wholeNumber(watch.season_number)
+        current = textValue(contentId)
+        if current.len() = 0
+            current = textValue(watch.content_id)
+        end if
+        if seriesId.len() = 0 or season < 0 or current.len() = 0
+            return invalid
+        end if
+        return { seriesId: seriesId, seasonNumber: season, contentId: current }
+    end function
+
+    function isSpecials(season as object) as boolean
+        return season.is_specials = true or wholeNumber(season.season_number) = 0
+    end function
+
+    ' Season numbers to read: the current one and, unless it is the specials
+    ' season, the nearest regular season on each side.
+    function seasonsToLoad(seasons as dynamic, currentSeason as integer) as object
+        numbers = [currentSeason]
+        if type(seasons) <> "roArray"
+            return numbers
+        end if
+        for each season in seasons
+            if type(season) = "roAssociativeArray" and wholeNumber(season.season_number) = currentSeason and isSpecials(season)
+                return numbers
+            end if
+        end for
+        before = -1
+        after = -1
+        for each season in seasons
+            if type(season) = "roAssociativeArray" and not isSpecials(season)
+                number = wholeNumber(season.season_number)
+                if number >= 0 and number < currentSeason and number > before
+                    before = number
+                end if
+                if number > currentSeason and (after < 0 or number < after)
+                    after = number
+                end if
+            end if
+        end for
+        if before >= 0
+            numbers.push(before)
+        end if
+        if after >= 0
+            numbers.push(after)
+        end if
+        return numbers
+    end function
+
+    ' An episode the server can play: one readable file. Payloads without a
+    ' files list are taken as playable.
+    function isPlayable(episode as object) as boolean
+        files = episode.files
+        if type(files) <> "roArray"
+            return true
+        end if
+        for each entry in files
+            if type(entry) = "roAssociativeArray" and entry.unreadable <> true
+                return true
+            end if
+        end for
+        return false
+    end function
+
+    ' Playable episodes from season lists ([{season, episodes}]) in airing
+    ' order: [{contentId, title, seasonNumber, episodeNumber}]. An episode
+    ' without a season_number takes its list's season.
+    function episodeRefs(lists as dynamic) as object
+        refs = []
+        if type(lists) <> "roArray"
+            return refs
+        end if
+        seen = {}
+        for each list in lists
+            if type(list) = "roAssociativeArray" and type(list.episodes) = "roArray"
+                fallbackSeason = wholeNumber(list.season)
+                for each episode in list.episodes
+                    ref = refFrom(episode, fallbackSeason)
+                    if ref <> invalid and not seen.doesExist(ref.contentId)
+                        seen[ref.contentId] = true
+                        refs = insertSorted(refs, ref)
+                    end if
+                end for
+            end if
+        end for
+        return refs
+    end function
+
+    function refFrom(episode as dynamic, fallbackSeason as integer) as dynamic
+        if type(episode) <> "roAssociativeArray"
+            return invalid
+        end if
+        contentId = textValue(episode.content_id)
+        season = wholeNumber(episode.season_number)
+        if season < 0
+            season = fallbackSeason
+        end if
+        number = wholeNumber(episode.episode_number)
+        if contentId.len() = 0 or season < 0 or number < 0 or not isPlayable(episode)
+            return invalid
+        end if
+        title = ""
+        if type(episode.title) = "roString" or type(episode.title) = "String"
+            title = (episode.title as string).trim()
+        end if
+        return { contentId: contentId, title: title, seasonNumber: season, episodeNumber: number }
+    end function
+
+    function comesBefore(a as object, b as object) as boolean
+        if (a.seasonNumber as integer) <> (b.seasonNumber as integer)
+            return (a.seasonNumber as integer) < (b.seasonNumber as integer)
+        end if
+        return (a.episodeNumber as integer) < (b.episodeNumber as integer)
+    end function
+
+    function insertSorted(refs as object, ref as object) as object
+        result = []
+        placed = false
+        for each existing in refs
+            if not placed and comesBefore(ref, existing)
+                result.push(ref)
+                placed = true
+            end if
+            result.push(existing)
+        end for
+        if not placed
+            result.push(ref)
+        end if
+        return result
+    end function
+
+    ' The episode offset places from contentId (-1 previous, 1 next), else invalid.
+    function neighbor(refs as dynamic, contentId as string, offset as integer) as dynamic
+        if type(refs) <> "roArray"
+            return invalid
+        end if
+        for i = 0 to refs.count() - 1
+            if (refs[i].contentId as string) = contentId
+                target = i + offset
+                if target >= 0 and target < refs.count()
+                    return refs[target]
+                end if
+                return invalid
+            end if
+        end for
+        return invalid
+    end function
+
+    ' "S2 · E5", for the Up Next card.
+    function episodeCode(ref as object) as string
+        return "S" + (ref.seasonNumber as integer).toStr() + " · E" + (ref.episodeNumber as integer).toStr()
+    end function
+
+end namespace

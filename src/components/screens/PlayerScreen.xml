@@ -1,12 +1,33 @@
 <?xml version="1.0" encoding="utf-8" ?>
+<!--
+  The player, with the Tizen/webOS overlay (screens/player_screen.dart,
+  widgets/player_controls.dart) at 1.5x: dark shades top and bottom; at the
+  top a Back pill, NOW PLAYING, the title (Fraunces 36), a line of state and
+  the sleep timer chip; at the bottom the title (Fraunces 30), elapsed /
+  total around an amber seek bar, and the control row: previous episode,
+  -10s, play / pause, +10s, next episode centred, then audio, subtitles,
+  quality, sleep timer and stats at the right edge. The overlay shows on any
+  key and hides 5 s into playback. The skip pill, Up Next card, pickers,
+  stats, notices and seek preview sit above the video whether or not the
+  overlay shows.
+-->
 <component name="PlayerScreen" extends="Group">
     <interface>
-        <field id="streamUrl" type="string" value="" />
+        <field id="streamUrl" type="string" value="" alwaysNotify="true" />
         <field id="streamFormat" type="string" value="hls" />
         <field id="titleText" type="string" value="" />
+        <!-- Where to start, on the stream's own clock (see timeline). -->
         <field id="startPosition" type="float" value="0" />
+        <!-- Prairie.Timeline of the stream; mediaDuration is the file's length (0 = unknown). Set both before streamUrl. -->
+        <field id="timeline" type="assocarray" />
+        <field id="mediaDuration" type="float" value="0" />
+        <!-- A seek (media time) the stream cannot serve: MainScene opens a new one there, or answers with seekFailed. -->
+        <field id="canReanchor" type="boolean" value="false" />
+        <field id="seekRequested" type="float" value="0" alwaysNotify="true" />
+        <field id="seekFailed" type="string" value="" alwaysNotify="true" />
         <field id="errorText" type="string" value="" />
         <field id="busy" type="bool" value="false" />
+        <!-- Media time, not the stream's clock. -->
         <field id="positionSeconds" type="float" value="0" />
         <field id="durationSeconds" type="float" value="0" />
         <field id="isPaused" type="bool" value="false" />
@@ -25,122 +46,182 @@
         <field id="markerSegments" type="array" />
         <field id="effectiveHeight" type="int" value="0" />
         <field id="autoQualityRequested" type="string" value="" alwaysNotify="true" />
+        <!-- Audio: the playing version's track labels and the current one; a pick asks MainScene to switch. -->
+        <field id="audioTracks" type="array" />
+        <field id="audioTrackIndex" type="int" value="0" />
+        <field id="audioTrackRequested" type="int" value="-1" alwaysNotify="true" />
+        <!-- Subtitles (the Video node's in-stream text tracks): the language to turn on ("" = off); the player writes the viewer's pick back. -->
+        <field id="subtitleLanguage" type="string" value="" />
+        <!-- Episodes: neighbours of the playing episode; episodeRequested is "previous", "next" (resume) or "upnext" (from 0:00). -->
+        <field id="hasPrevious" type="boolean" value="false" />
+        <field id="hasNext" type="boolean" value="false" />
+        <field id="nextEpisodeTitle" type="string" value="" />
+        <field id="nextEpisodeCode" type="string" value="" />
+        <field id="episodeRequested" type="string" value="" alwaysNotify="true" />
+        <!-- Set by MainScene to the reason when the requested episode cannot start. -->
+        <field id="episodeFailed" type="string" value="" alwaysNotify="true" />
+        <!-- Up Next: credits / preview markers and the autoplay settings (upNextReady once read). -->
+        <field id="upNextSegments" type="array" />
+        <field id="autoPlayNext" type="boolean" value="true" />
+        <field id="autoPlayNextPreview" type="boolean" value="false" />
+        <field id="upNextReady" type="boolean" value="false" />
+        <!-- Sleep timer deadline in epoch seconds (0 = off); the player writes it when the viewer sets one. -->
+        <field id="sleepDeadline" type="int" value="0" />
         <function name="focusDefault" />
         <function name="stopPlayback" />
     </interface>
     <script type="text/brightscript" uri="PlayerScreen.bs" />
+    <script type="text/brightscript" uri="pkg:/components/Fonts.bs" />
     <children>
         <Video id="video" width="1920" height="1080" translation="[0,0]" />
+        <!-- Holds focus while the controls are hidden. The Video node would
+             swallow keys such as * (options) before onKeyEvent sees them. -->
+        <Group id="keyCatcher" focusable="true" />
 
-        <!-- Trickplay seek preview (clipped sprite sheet) -->
-        <Group id="seekPreviewGroup" visible="false" translation="[780, 620]">
-            <Rectangle id="seekPreviewBg" width="360" height="240" color="0x000000CC" />
-            <Group id="seekTileClip" translation="[20, 16]" clippingRect="[0, 0, 320, 180]">
+        <!-- Overlay chrome -->
+        <Group id="chrome">
+            <!-- The bottom shade turned over: dark at the top edge. -->
+            <Poster
+                id="topShade"
+                uri="pkg:/images/ui/hero-shade-bottom.png"
+                width="1920"
+                height="330"
+                loadDisplayMode="scaleToFill"
+                scaleRotateCenter="[960, 165]"
+                rotation="3.14159265"
+            />
+            <Poster id="bottomShade" uri="pkg:/images/ui/hero-shade-bottom.png" translation="[0, 540]" width="1920" height="540" loadDisplayMode="scaleToFill" />
+
+            <PrairieButton id="backPill" translation="[54, 48]" text="Back" icon="arrow-left" compact="true" />
+            <Group id="topText" translation="[210, 36]">
+                <Label id="eyebrow" text="NOW PLAYING" height="27" color="0xE0A84AFF" />
+                <Label id="topTitle" text="" translation="[0, 30]" width="1300" height="51" color="0xF3EFE6FF" />
+                <Label id="status" text="" translation="[0, 87]" width="1300" height="30" color="0x9AA3B2FF" />
+            </Group>
+
+            <!-- Sleep timer countdown chip (top right) -->
+            <Group id="sleepChip" visible="false" translation="[1700, 48]">
+                <Poster id="sleepChipFill" uri="pkg:/images/ui/fill-r21.9.png" height="57" blendColor="0x0A0C10FF" opacity="0.55" />
+                <Poster id="sleepChipIcon" uri="pkg:/images/icons/sleep.png" translation="[21, 15]" width="27" height="27" blendColor="0xE0A84AFF" />
+                <Label id="sleepChipLabel" text="" translation="[60, 0]" height="57" vertAlign="center" color="0xF3EFE6FF" />
+            </Group>
+
+            <Label id="errorLabel" text="" translation="[54, 804]" width="1812" height="30" color="0xE07070FF" />
+            <Label id="elapsedLabel" text="0:00" translation="[54, 858]" width="150" height="30" vertAlign="center" color="0x9AA3B2FF" />
+            <Rectangle id="progressTrack" translation="[222, 869]" width="1476" height="9" color="0x9AA3B259" />
+            <Rectangle id="progressBar" translation="[222, 869]" width="0" height="9" color="0xE0A84AFF" />
+            <Poster id="progressThumb" uri="pkg:/images/icons/circle.png" width="30" height="30" translation="[207, 858]" blendColor="0xF0C574FF" visible="false" />
+            <Label id="totalLabel" text="0:00" translation="[1716, 858]" width="150" height="30" horizAlign="right" vertAlign="center" color="0x9AA3B2FF" />
+
+            <!-- The control row; the buttons are placed by layoutControlRow(). -->
+            <Group id="controlRow" translation="[0, 930]">
+                <PrairieButton id="prevButton" icon="skip-back" />
+                <PrairieButton id="rewindButton" icon="back-10" />
+                <PrairieButton id="playButton" icon="pause" primary="true" scale="[1.25, 1.25]" />
+                <PrairieButton id="forwardButton" icon="forward-10" />
+                <PrairieButton id="nextButton" icon="skip-forward" />
+                <PrairieButton id="audioButton" icon="audio" />
+                <PrairieButton id="subtitlesButton" icon="subtitles" />
+                <PrairieButton id="qualityButton" icon="quality" />
+                <PrairieButton id="sleepButton" icon="sleep" />
+                <PrairieButton id="statsButton" icon="stats" />
+            </Group>
+        </Group>
+
+        <!-- Trickplay seek preview (clipped sprite sheet), centred on the seek position -->
+        <Group id="seekPreviewGroup" visible="false" translation="[780, 588]">
+            <Poster id="seekPreviewBg" uri="pkg:/images/ui/fill-r21.9.png" width="360" height="252" blendColor="0x0A0C10FF" opacity="0.85" />
+            <Group id="seekTileClip" translation="[20, 18]" clippingRect="[0, 0, 320, 180]">
                 <Poster id="seekTilePoster" width="320" height="180" loadDisplayMode="scaleToFit" />
             </Group>
             <Label
                 id="seekTimeLabel"
                 text=""
-                translation="[20, 200]"
+                translation="[20, 204]"
                 width="320"
+                height="33"
                 horizAlign="center"
+                vertAlign="center"
                 color="0xF3EFE6FF"
-                font="font:SmallSystemFont"
             />
         </Group>
 
         <!-- Stats for nerds -->
-        <Rectangle id="statsBg" translation="[40, 40]" width="720" height="280" color="0x000000B8" visible="false" />
+        <Poster id="statsBg" uri="pkg:/images/ui/fill-r21.9.png" translation="[54, 210]" width="720" height="300" blendColor="0x0A0C10FF" opacity="0.8" visible="false" />
         <Label
             id="statsLabel"
             text=""
-            translation="[56, 52]"
-            width="688"
-            height="256"
+            translation="[78, 228]"
+            width="672"
+            height="264"
             wrap="true"
             color="0xF3EFE6FF"
-            font="font:SmallestSystemFont"
             visible="false"
         />
 
-        <!-- Quality picker -->
-        <Rectangle id="qualityBg" translation="[1280, 120]" width="560" height="720" color="0x141820EE" visible="false" />
-        <Label
-            id="qualityTitle"
-            text="Quality"
-            translation="[1300, 140]"
-            width="520"
-            color="0xE0A84AFF"
-            font="font:MediumBoldSystemFont"
-            visible="false"
-        />
-        <Label
-            id="qualityList"
-            text=""
-            translation="[1300, 200]"
-            width="520"
-            height="600"
-            wrap="true"
-            color="0xF3EFE6FF"
-            font="font:SmallSystemFont"
-            visible="false"
-        />
-
-        <Rectangle id="chromeBg" translation="[0,900]" width="1920" height="180" color="0x141820CC" />
-        <Label
-            id="title"
-            text=""
-            translation="[80, 920]"
-            width="1400"
-            color="0xF3EFE6FF"
-            font="font:MediumBoldSystemFont"
-        />
-        <Label
-            id="status"
-            text=""
-            translation="[80, 980]"
-            width="1760"
-            color="0x9AA3B2FF"
-            font="font:SmallSystemFont"
-        />
-        <Label
-            id="errorLabel"
-            text=""
-            translation="[80, 1020]"
-            width="1600"
-            color="0xE07070FF"
-            font="font:SmallSystemFont"
-        />
-        <!-- Skip intro / recap / credits (one per marker occurrence) -->
-        <Group id="skipGroup" visible="false" translation="[1520, 780]">
-            <Rectangle id="skipBg" width="320" height="80" color="0xF3EFE6FF" />
+        <!-- Skip intro / recap / credits (one per marker occurrence); OK skips -->
+        <Group id="skipGroup" visible="false" focusable="true" translation="[1500, 666]">
+            <Poster id="skipBg" uri="pkg:/images/ui/fill-r24.9.png" width="366" height="72" blendColor="0xF3EFE6FF" />
+            <Poster id="skipEdge" uri="pkg:/images/ui/outline-r24.9.png" width="366" height="72" blendColor="0xF3EFE6FF" opacity="0" />
             <Label
                 id="skipLabel"
                 text=""
-                translation="[0, 0]"
-                width="320"
-                height="80"
+                width="366"
+                height="72"
                 horizAlign="center"
                 vertAlign="center"
                 color="0x141820FF"
-                font="font:MediumBoldSystemFont"
             />
         </Group>
 
+        <!-- Up Next (player_controls.dart PlayerUpNextCard) -->
+        <Group id="upNextCard" visible="false">
+            <Poster id="upNextBg" uri="pkg:/images/ui/fill-r21.9.png" blendColor="0x171717FF" opacity="0.95" />
+            <Poster id="upNextEdge" uri="pkg:/images/ui/hairline-r21.9.png" blendColor="0xFFFFFFFF" opacity="0.08" />
+            <Label id="upNextEyebrow" text="" translation="[27, 21]" height="27" color="0xE0A84AFF" />
+            <Label id="upNextTitle" text="" translation="[27, 54]" wrap="true" maxLines="2" color="0xF3EFE6FF" />
+            <PrairieButton id="upNextPlay" text="Play now" icon="skip-forward" primary="true" compact="true" />
+            <PrairieButton id="upNextCancel" text="Cancel" compact="true" />
+        </Group>
+
         <!-- Buffering quality: Auto stepped down, Down restores -->
-        <Group id="qualityPill" visible="false" translation="[460, 48]">
-            <Rectangle id="qualityPillBg" width="1000" height="64" color="0x141820E6" />
+        <Group id="qualityPill" visible="false" translation="[360, 186]">
+            <Poster id="qualityPillBg" uri="pkg:/images/ui/fill-r24.9.png" width="1200" height="66" blendColor="0x0A0C10FF" opacity="0.85" />
             <Label
                 id="qualityPillLabel"
                 text=""
-                translation="[24, 0]"
-                width="952"
-                height="64"
+                translation="[30, 0]"
+                width="1140"
+                height="66"
                 horizAlign="center"
                 vertAlign="center"
                 color="0xF3EFE6FF"
-                font="font:SmallSystemFont"
             />
+        </Group>
+
+        <!-- Short notices ("Sleep timer ended — paused") -->
+        <Group id="noticePill" visible="false" translation="[460, 270]">
+            <Poster id="noticeBg" uri="pkg:/images/ui/fill-r24.9.png" width="1000" height="66" blendColor="0x1C2430FF" opacity="0.95" />
+            <Label
+                id="noticeLabel"
+                text=""
+                translation="[30, 0]"
+                width="940"
+                height="66"
+                horizAlign="center"
+                vertAlign="center"
+                color="0xF3EFE6FF"
+            />
+        </Group>
+
+        <!-- List picker (quality, audio, subtitles, sleep timer): a bottom sheet -->
+        <Group id="picker" visible="false" focusable="true">
+            <Rectangle id="pickerScrim" width="1920" height="1080" color="0x00000066" />
+            <Group id="pickerSheet">
+                <Poster id="pickerBg" uri="pkg:/images/ui/fill-r24.9.png" width="960" blendColor="0x1C2430FF" />
+                <Label id="pickerTitle" text="" translation="[36, 27]" width="888" height="48" color="0xF3EFE6FF" />
+                <Group id="pickerRows" translation="[24, 96]" />
+            </Group>
         </Group>
 
         <!-- The one loading spinner (shown after 500 ms, kept up at least 500 ms) -->
@@ -152,5 +233,10 @@
         <Timer id="spinnerTimer" repeat="false" duration="0.5" />
         <Timer id="stallTimer" repeat="true" duration="1" />
         <Timer id="qualityPillTimer" repeat="false" duration="10" />
+        <Timer id="chromeTimer" repeat="false" duration="5" />
+        <Timer id="scrubTimer" repeat="false" duration="0.4" />
+        <Timer id="upNextTimer" repeat="true" duration="1" />
+        <Timer id="sleepTimer" repeat="true" duration="1" />
+        <Timer id="noticeTimer" repeat="false" duration="4" />
     </children>
 </component>

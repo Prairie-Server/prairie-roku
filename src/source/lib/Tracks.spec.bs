@@ -1,0 +1,59 @@
+namespace tests
+    @suite("Prairie.Tracks")
+    class TracksSuite extends rooibos.BaseTestSuite
+
+        @describe("humanizeLanguage")
+        @it("names codes and tidies free text")
+        sub _()
+            m.assertEqual(Prairie.Tracks.humanizeLanguage("eng"), "English")
+            m.assertEqual(Prairie.Tracks.humanizeLanguage("en"), "English")
+            m.assertEqual(Prairie.Tracks.humanizeLanguage("en-US"), "English")
+            m.assertEqual(Prairie.Tracks.humanizeLanguage("pt_BR"), "Portuguese")
+            m.assertEqual(Prairie.Tracks.humanizeLanguage("ENGLISH"), "English")
+            m.assertEqual(Prairie.Tracks.humanizeLanguage("english sdh"), "English Sdh")
+            m.assertEqual(Prairie.Tracks.humanizeLanguage("xx"), "Unknown")
+            m.assertEqual(Prairie.Tracks.humanizeLanguage("hdmv_pgs_subtitle"), "Unknown")
+            m.assertEqual(Prairie.Tracks.humanizeLanguage("S_HDMV/PGS"), "Unknown")
+            m.assertEqual(Prairie.Tracks.humanizeLanguage(" "), "Unknown")
+            m.assertEqual(Prairie.Tracks.humanizeLanguage(invalid), "Unknown")
+            m.assertEqual(Prairie.Tracks.humanizeLanguage("und"), "Unknown")
+        end sub
+
+        @describe("sameLanguage")
+        @it("matches codes, regions and names loosely")
+        sub _()
+            m.assertTrue(Prairie.Tracks.sameLanguage("eng", "en"))
+            m.assertTrue(Prairie.Tracks.sameLanguage("en-US", "English"))
+            m.assertTrue(Prairie.Tracks.sameLanguage("Klingon", "klingon"))
+            m.assertFalse(Prairie.Tracks.sameLanguage("eng", "fre"))
+            m.assertFalse(Prairie.Tracks.sameLanguage("", "eng"))
+            m.assertFalse(Prairie.Tracks.sameLanguage("eng", invalid))
+            m.assertFalse(Prairie.Tracks.sameLanguage("xx", "yy"))
+        end sub
+
+        @describe("subtitles")
+        @it("labels the Video node tracks and finds a language")
+        sub _()
+            tracks = [
+                { Language: "eng", TrackName: "t1", Description: "" },
+                { Language: "spa", TrackName: "t2", Description: "Forced" },
+                { Language: "", TrackName: "t3", Description: "Commentary" },
+                { Language: "", TrackName: "t4", Description: "hdmv_pgs_subtitle" },
+                { Language: "fre", TrackName: "t5", Description: "French" }
+            ]
+            m.assertEqual(Prairie.Tracks.subtitleLabel(tracks[0], 0), "English")
+            m.assertEqual(Prairie.Tracks.subtitleLabel(tracks[1], 1), "Spanish · Forced")
+            m.assertEqual(Prairie.Tracks.subtitleLabel(tracks[2], 2), "Commentary")
+            m.assertEqual(Prairie.Tracks.subtitleLabel(tracks[3], 3), "Subtitle 4")
+            m.assertEqual(Prairie.Tracks.subtitleLabel(tracks[4], 4), "French")
+            m.assertEqual(Prairie.Tracks.subtitleLabel({ Language: "en", Description: "English [CC]" }, 0), "English [CC]")
+            m.assertEqual(Prairie.Tracks.subtitleLabel(invalid, 0), "Subtitle 1")
+            m.assertEqual(Prairie.Tracks.matchSubtitleTrack(tracks, "en-US"), 0)
+            m.assertEqual(Prairie.Tracks.matchSubtitleTrack(tracks, "French"), 4)
+            m.assertEqual(Prairie.Tracks.matchSubtitleTrack(tracks, "deu"), -1)
+            m.assertEqual(Prairie.Tracks.matchSubtitleTrack(tracks, ""), -1)
+            m.assertEqual(Prairie.Tracks.matchSubtitleTrack(invalid, "eng"), -1)
+        end sub
+
+    end class
+end namespace

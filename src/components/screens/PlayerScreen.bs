@@ -1,20 +1,44 @@
+import "pkg:/source/lib/Timeline.bs"
 import "pkg:/source/lib/Theme.bs"
 import "pkg:/source/lib/Trickplay.bs"
 import "pkg:/source/lib/ArtworkUrl.bs"
 import "pkg:/source/lib/LoadingSpinner.bs"
 import "pkg:/source/lib/Markers.bs"
 import "pkg:/source/lib/BufferingQuality.bs"
+import "pkg:/source/lib/UpNext.bs"
+import "pkg:/source/lib/SleepTimer.bs"
+import "pkg:/source/lib/Tracks.bs"
+
+' Focus zones (player_screen.dart): "back" (the Back pill), "seek" (the seek
+' bar), "row" (the control row), "overlay" (the skip pill or the Up Next
+' card), "picker" (a list picker), "hidden" (controls hidden, nothing on
+' screen to focus). The Video node holds focus for "seek" and "hidden"; its
+' own UI is off, so every key reaches onKeyEvent.
 
 sub init()
-    colors = Prairie.Theme.colors()
+    m.colors = Prairie.Theme.colors()
+    colors = m.colors
     m.video = m.top.findNode("video")
-    m.chromeBg = m.top.findNode("chromeBg")
-    m.title = m.top.findNode("title")
+    m.keyCatcher = m.top.findNode("keyCatcher")
+    m.chrome = m.top.findNode("chrome")
+    m.chromeTimer = m.top.findNode("chromeTimer")
+    m.backPill = m.top.findNode("backPill")
+    m.topText = m.top.findNode("topText")
+    m.topTitle = m.top.findNode("topTitle")
+    m.elapsedLabel = m.top.findNode("elapsedLabel")
+    m.totalLabel = m.top.findNode("totalLabel")
+    m.progressTrack = m.top.findNode("progressTrack")
+    m.progressBar = m.top.findNode("progressBar")
+    m.progressThumb = m.top.findNode("progressThumb")
     m.status = m.top.findNode("status")
     m.errorLabel = m.top.findNode("errorLabel")
     m.progressTimer = m.top.findNode("progressTimer")
     m.seekPreviewTimer = m.top.findNode("seekPreviewTimer")
     m.statsTimer = m.top.findNode("statsTimer")
+    m.scrubTimer = m.top.findNode("scrubTimer")
+    m.upNextTimer = m.top.findNode("upNextTimer")
+    m.sleepTimer = m.top.findNode("sleepTimer")
+    m.noticeTimer = m.top.findNode("noticeTimer")
 
     m.seekPreviewGroup = m.top.findNode("seekPreviewGroup")
     m.seekTileClip = m.top.findNode("seekTileClip")
@@ -24,21 +48,55 @@ sub init()
     m.statsBg = m.top.findNode("statsBg")
     m.statsLabel = m.top.findNode("statsLabel")
 
-    m.qualityBg = m.top.findNode("qualityBg")
-    m.qualityTitle = m.top.findNode("qualityTitle")
-    m.qualityList = m.top.findNode("qualityList")
+    m.prevButton = m.top.findNode("prevButton")
+    m.rewindButton = m.top.findNode("rewindButton")
+    m.playButton = m.top.findNode("playButton")
+    m.forwardButton = m.top.findNode("forwardButton")
+    m.nextButton = m.top.findNode("nextButton")
+    m.audioButton = m.top.findNode("audioButton")
+    m.subtitlesButton = m.top.findNode("subtitlesButton")
+    m.qualityButton = m.top.findNode("qualityButton")
+    m.sleepButton = m.top.findNode("sleepButton")
+    m.statsButton = m.top.findNode("statsButton")
+    m.rowButtons = [m.prevButton, m.rewindButton, m.playButton, m.forwardButton, m.nextButton, m.audioButton, m.subtitlesButton, m.qualityButton, m.sleepButton, m.statsButton]
 
-    m.chromeBg.color = "0x141820CC"
-    m.title.color = colors.ink
+    m.sleepChip = m.top.findNode("sleepChip")
+    m.sleepChipFill = m.top.findNode("sleepChipFill")
+    m.sleepChipLabel = m.top.findNode("sleepChipLabel")
+
+    m.upNextCard = m.top.findNode("upNextCard")
+    m.upNextBg = m.top.findNode("upNextBg")
+    m.upNextEdge = m.top.findNode("upNextEdge")
+    m.upNextEyebrow = m.top.findNode("upNextEyebrow")
+    m.upNextTitle = m.top.findNode("upNextTitle")
+    m.upNextPlay = m.top.findNode("upNextPlay")
+    m.upNextCancel = m.top.findNode("upNextCancel")
+
+    m.noticePill = m.top.findNode("noticePill")
+    m.noticeBg = m.top.findNode("noticeBg")
+    m.noticeLabel = m.top.findNode("noticeLabel")
+
+    m.picker = m.top.findNode("picker")
+    m.pickerSheet = m.top.findNode("pickerSheet")
+    m.pickerBg = m.top.findNode("pickerBg")
+    m.pickerTitle = m.top.findNode("pickerTitle")
+    m.pickerRowsGroup = m.top.findNode("pickerRows")
+
     m.status.color = colors.muted
     m.errorLabel.color = colors.danger
     m.seekTimeLabel.color = colors.ink
     m.statsLabel.color = colors.ink
-    m.qualityTitle.color = colors.amber
-    m.qualityList.color = colors.ink
+    m.pickerTitle.color = colors.ink
+    m.pickerBg.blendColor = colors.bgElevated
+    m.noticeBg.blendColor = colors.bgElevated
+    m.noticeLabel.color = colors.ink
+    m.sleepChipLabel.color = colors.ink
+    m.upNextEyebrow.color = colors.amber
+    m.upNextTitle.color = colors.ink
 
     m.skipGroup = m.top.findNode("skipGroup")
     m.skipLabel = m.top.findNode("skipLabel")
+    m.skipEdge = m.top.findNode("skipEdge")
     m.qualityPill = m.top.findNode("qualityPill")
     m.qualityPillLabel = m.top.findNode("qualityPillLabel")
     m.spinner = m.top.findNode("spinner")
@@ -46,21 +104,21 @@ sub init()
     m.stallTimer = m.top.findNode("stallTimer")
     m.qualityPillTimer = m.top.findNode("qualityPillTimer")
     m.skipBg = m.top.findNode("skipBg")
-    m.skipBg.color = colors.ink
-    m.skipLabel.color = colors.bg
     m.qualityPillLabel.color = colors.ink
+    createPickerRows()
+    paintOverlayText()
 
-    ' Our spinner is the only loading indicator: hide the Video node's own bars.
+    ' Our spinner is the only loading indicator: hide the Video node's own
+    ' bars, and its own trickplay UI so every key comes to onKeyEvent.
     m.video.retrievingBarVisibilityAuto = false
     m.video.bufferingBarVisibilityAuto = false
+    m.video.enableUI = false
     m.spinner.poster.uri = "pkg:/images/spinner.png"
     m.spinner.poster.width = 96
     m.spinner.poster.height = 96
 
     m.started = false
     m.showStats = false
-    m.qualityMenuOpen = false
-    m.qualityIndex = 0
     m.previewScale = 1.0
     m.clock = CreateObject("roTimespan")
     m.spinnerState = Prairie.LoadingSpinner.create()
@@ -68,6 +126,30 @@ sub init()
     m.autoLowered = false
     m.activeSkip = invalid
     m.activeSkipKey = ""
+    m.videoFailed = false
+
+    m.zone = "row"
+    m.rowFocus = m.playButton
+    m.overlayIndex = 0
+    m.pickerKind = ""
+    m.pickerItems = []
+    m.pickerIndex = 0
+    m.pickerTop = 0
+    m.pickerReturnZone = "row"
+    m.scrubTarget = -1.0
+    m.scrubDir = 0
+    m.scrubStartMs = 0
+    m.upNextVisible = false
+    m.upNextDismissed = false
+    m.upNextLeft = -1
+    m.upNextW = 0
+    m.upNextH = 0
+    m.ended = false
+    m.switching = false
+    m.subtitleTracks = []
+    m.subtitleTrackName = ""
+    m.reanchoring = false
+    m.seekPreviewShownMs = 0
 
     m.top.observeField("streamUrl", "onStreamUrl")
     m.top.observeField("titleText", "onTitleText")
@@ -79,9 +161,21 @@ sub init()
     m.top.observeField("statsPlayMethod", "refreshStats")
     m.top.observeField("statsStreamUrl", "refreshStats")
     m.top.observeField("statsResolution", "refreshStats")
+    m.top.observeField("audioTracks", "refreshControlRow")
+    m.top.observeField("audioTrackIndex", "onAudioTrackIndex")
+    m.top.observeField("hasPrevious", "refreshControlRow")
+    m.top.observeField("hasNext", "onEpisodeContext")
+    m.top.observeField("nextEpisodeTitle", "onEpisodeContext")
+    m.top.observeField("nextEpisodeCode", "onEpisodeContext")
+    m.top.observeField("upNextReady", "onEpisodeContext")
+    m.top.observeField("sleepDeadline", "onSleepDeadline")
+    m.top.observeField("episodeFailed", "onEpisodeFailed")
+    m.top.observeField("seekFailed", "onSeekFailed")
+    m.top.observeField("trickplay", "onTrickplay")
     m.video.observeField("position", "onPosition")
     m.video.observeField("duration", "onDuration")
     m.video.observeField("state", "onVideoState")
+    m.video.observeField("availableSubtitleTracks", "onSubtitleTracks")
     m.progressTimer.observeField("fire", "onProgressFire")
     m.seekPreviewTimer.observeField("fire", "onSeekPreviewHide")
     m.statsTimer.observeField("fire", "refreshStats")
@@ -89,6 +183,414 @@ sub init()
     m.spinnerTimer.observeField("fire", "refreshSpinner")
     m.stallTimer.observeField("fire", "onStallTick")
     m.qualityPillTimer.observeField("fire", "onQualityPillHide")
+    m.chromeTimer.observeField("fire", "onChromeTimer")
+    m.scrubTimer.observeField("fire", "commitScrub")
+    m.upNextTimer.observeField("fire", "onUpNextTick")
+    m.sleepTimer.observeField("fire", "onSleepTick")
+    m.noticeTimer.observeField("fire", "onNoticeHide")
+
+    refreshControlRow()
+    paintSkipFocus()
+end sub
+
+' ---- Overlay chrome (player_controls.dart x 1.5) ---------------------------
+
+sub paintOverlayText()
+    m.top.findNode("eyebrow").font = prairieFont(18)
+    m.topTitle.font = prairieDisplayFont(36)
+    m.status.font = prairieFont(20)
+    m.errorLabel.font = prairieFont(21)
+    m.elapsedLabel.font = prairieFont(21)
+    m.totalLabel.font = prairieFont(21)
+    m.seekTimeLabel.font = prairieFont(21)
+    m.statsLabel.font = prairieFont(18)
+    m.pickerTitle.font = prairieDisplayFont(33)
+    m.skipLabel.font = prairieFont(24)
+    m.qualityPillLabel.font = prairieFont(20)
+    m.noticeLabel.font = prairieFont(21)
+    m.sleepChipLabel.font = prairieFont(21)
+    m.upNextEyebrow.font = prairieFont(18)
+    m.upNextTitle.font = prairieDisplayFont(30)
+    m.topText.translation = [54 + m.backPill.width + 30, 36]
+end sub
+
+function controlsShown() as boolean
+    return m.chrome.visible
+end function
+
+' Shows the overlay; focusPlay (or no zone to return to) puts focus on Play.
+sub showControls(focusPlay as boolean)
+    m.chrome.visible = true
+    if m.zone <> "picker" and (focusPlay or m.zone = "hidden")
+        m.zone = "row"
+        m.rowFocus = m.playButton
+    end if
+    applyFocus()
+    restartChromeTimer()
+    positionUpNext()
+end sub
+
+' Back with the overlay up, or 5 s into playback: hide it, leaving focus on
+' an overlay button (skip / Up Next) when one shows.
+sub hideControls()
+    commitScrub()
+    m.chromeTimer.control = "stop"
+    m.chrome.visible = false
+    if m.zone = "back" or m.zone = "seek" or m.zone = "row"
+        focusIdleOrOverlay()
+    else
+        applyFocus()
+    end if
+    positionUpNext()
+end sub
+
+sub restartChromeTimer()
+    m.chromeTimer.control = "stop"
+    m.chromeTimer.control = "start"
+end sub
+
+sub onChromeTimer()
+    if not controlsShown()
+        return
+    end if
+    if m.top.isPaused or m.zone = "picker" or m.top.busy or m.video.state <> "playing" or m.scrubTarget >= 0
+        return
+    end if
+    hideControls()
+end sub
+
+' Controls hidden: focus the skip pill / Up Next when one shows, else nothing.
+sub focusIdleOrOverlay()
+    if overlayKind() <> ""
+        m.zone = "overlay"
+        m.overlayIndex = 0
+    else
+        m.zone = "hidden"
+    end if
+    applyFocus()
+end sub
+
+sub applyFocus()
+    zone = m.zone
+    if zone = "picker"
+        m.picker.setFocus(true)
+    else if zone = "back"
+        m.backPill.setFocus(true)
+    else if zone = "row"
+        if not m.rowFocus.visible
+            m.rowFocus = m.playButton
+        end if
+        m.rowFocus.setFocus(true)
+    else if zone = "overlay" and overlayKind() = "upnext"
+        if m.overlayIndex = 1
+            m.upNextCancel.setFocus(true)
+        else
+            m.upNextPlay.setFocus(true)
+        end if
+    else if zone = "overlay" and overlayKind() = "skip"
+        m.skipGroup.setFocus(true)
+    else
+        if zone = "overlay"
+            m.zone = "hidden"
+        end if
+        m.keyCatcher.setFocus(true)
+    end if
+    paintSeekFocus()
+    paintSkipFocus()
+end sub
+
+' "upnext", "skip" or "" (Up Next wins over the skip pill).
+function overlayKind() as string
+    if m.upNextCard.visible
+        return "upnext"
+    end if
+    if m.skipGroup.visible
+        return "skip"
+    end if
+    return ""
+end function
+
+' An overlay button appeared: take focus when the controls are hidden (as
+' Tizen/webOS's _focusIdleOrOverlay), never while the viewer uses the row.
+sub onOverlayShown()
+    if m.zone = "overlay"
+        ' Up Next replaced the focused skip pill.
+        m.overlayIndex = 0
+        applyFocus()
+    else if not controlsShown() and m.zone <> "picker"
+        focusIdleOrOverlay()
+    else
+        paintSkipFocus()
+    end if
+end sub
+
+' An overlay button went away: move its focus somewhere on screen.
+sub onOverlayHidden()
+    if m.zone <> "overlay"
+        return
+    end if
+    if controlsShown()
+        m.zone = "seek"
+        applyFocus()
+    else
+        focusIdleOrOverlay()
+    end if
+end sub
+
+' ---- Control row -----------------------------------------------------------
+
+' Which buttons show, which are lit (amber), and where they sit.
+sub refreshControlRow()
+    tracks = m.top.audioTracks
+    options = m.top.qualityOptions
+    m.prevButton.visible = m.top.hasPrevious
+    m.nextButton.visible = m.top.hasNext
+    m.audioButton.visible = tracks <> invalid and tracks.count() > 1
+    m.subtitlesButton.visible = m.subtitleTracks.count() > 0
+    m.qualityButton.visible = options <> invalid and options.count() > 0
+    m.subtitlesButton.selected = m.subtitleTrackName.len() > 0
+    m.qualityButton.selected = LCase(m.top.activeQualityId) <> "original"
+    m.sleepButton.selected = sleepSecondsLeft() > 0
+    m.statsButton.selected = m.showStats
+    layoutControlRow()
+    if not m.rowFocus.visible
+        m.rowFocus = m.playButton
+        if m.zone = "row"
+            applyFocus()
+        end if
+    end if
+end sub
+
+' Prev, -10s, play / pause, +10s and next centred on play; the tools at
+' the right edge, 18 px apart.
+sub layoutControlRow()
+    size = 72
+    gap = 18
+    playSize = 90
+    playX = 960 - playSize / 2
+    m.playButton.translation = [playX, -9]
+    rewindX = playX - gap - size
+    m.rewindButton.translation = [rewindX, 0]
+    m.prevButton.translation = [rewindX - gap - size, 0]
+    forwardX = playX + playSize + gap
+    m.forwardButton.translation = [forwardX, 0]
+    m.nextButton.translation = [forwardX + size + gap, 0]
+    x = 1866 - size
+    for each button in [m.statsButton, m.sleepButton, m.qualityButton, m.subtitlesButton, m.audioButton]
+        if button.visible
+            button.translation = [x, 0]
+            x = x - gap - size
+        end if
+    end for
+end sub
+
+function visibleRowButtons() as object
+    buttons = []
+    for each button in m.rowButtons
+        if button.visible
+            buttons.push(button)
+        end if
+    end for
+    return buttons
+end function
+
+sub moveRow(offset as integer)
+    buttons = visibleRowButtons()
+    for i = 0 to buttons.count() - 1
+        if buttons[i].isSameNode(m.rowFocus)
+            target = i + offset
+            if target >= 0 and target < buttons.count()
+                m.rowFocus = buttons[target]
+                applyFocus()
+            end if
+            return
+        end if
+    end for
+    m.rowFocus = m.playButton
+    applyFocus()
+end sub
+
+sub activateRowButton(button as object)
+    id = button.id
+    if id = "prevButton"
+        requestEpisode("previous")
+    else if id = "rewindButton"
+        seekBy(-10)
+    else if id = "playButton"
+        togglePlay()
+    else if id = "forwardButton"
+        seekBy(10)
+    else if id = "nextButton"
+        requestEpisode("next")
+    else if id = "audioButton"
+        openPicker("audio")
+    else if id = "subtitlesButton"
+        openPicker("subtitles")
+    else if id = "qualityButton"
+        openPicker("quality")
+    else if id = "sleepButton"
+        openPicker("sleep")
+    else if id = "statsButton"
+        toggleStats()
+        refreshControlRow()
+    end if
+end sub
+
+sub togglePlay()
+    if m.top.isPaused
+        m.video.control = "resume"
+        m.top.isPaused = false
+    else
+        m.video.control = "pause"
+        m.top.isPaused = true
+    end if
+    refreshStatus()
+    m.top.progressTick = true
+end sub
+
+' ---- Seek bar --------------------------------------------------------------
+
+sub paintProgress()
+    position = m.top.positionSeconds
+    if m.scrubTarget >= 0
+        position = m.scrubTarget
+    end if
+    duration = m.top.durationSeconds
+    m.elapsedLabel.text = Prairie.Trickplay.formatSeekTime(position)
+    m.totalLabel.text = Prairie.Trickplay.formatSeekTime(duration)
+    m.progressBar.width = Int(m.progressTrack.width * seekFraction(position))
+    m.progressThumb.translation = [222 + m.progressBar.width - 15, 858]
+    icon = "pause"
+    if m.top.isPaused
+        icon = "play"
+    end if
+    if m.playButton.icon <> icon
+        m.playButton.icon = icon
+    end if
+end sub
+
+function seekFraction(seconds as float) as float
+    duration = m.top.durationSeconds
+    fraction = 0.0
+    if duration > 0
+        fraction = seconds / duration
+    end if
+    if fraction < 0
+        fraction = 0
+    else if fraction > 1
+        fraction = 1
+    end if
+    return fraction
+end function
+
+' Focused, the seek bar thickens and shows its thumb.
+sub paintSeekFocus()
+    focused = m.zone = "seek" and controlsShown()
+    if focused
+        m.progressTrack.translation = [222, 866]
+        m.progressTrack.height = 15
+        m.progressBar.translation = [222, 866]
+        m.progressBar.height = 15
+    else
+        m.progressTrack.translation = [222, 869]
+        m.progressTrack.height = 9
+        m.progressBar.translation = [222, 869]
+        m.progressBar.height = 9
+    end if
+    m.progressThumb.visible = focused
+end sub
+
+' Left / Right on the seek bar: 10 s steps, 30 s once held 1 s, 60 s after
+' 3 s, 120 s after 6 s; one seek 400 ms after the last key.
+sub scrub(direction as integer)
+    now = nowMs()
+    if m.scrubTarget < 0 or direction <> m.scrubDir
+        if m.scrubTarget < 0
+            m.scrubTarget = m.top.positionSeconds
+        end if
+        m.scrubDir = direction
+        m.scrubStartMs = now
+    end if
+    held = now - m.scrubStartMs
+    stepSeconds = 10
+    if held >= 6000
+        stepSeconds = 120
+    else if held >= 3000
+        stepSeconds = 60
+    else if held >= 1000
+        stepSeconds = 30
+    end if
+    holdScrub(Prairie.Timeline.clamp(m.scrubTarget + direction * stepSeconds, m.top.durationSeconds))
+end sub
+
+' Show target now; commitScrub seeks there once the keys pause.
+sub holdScrub(target as float)
+    m.scrubTarget = target
+    paintProgress()
+    showSeekPreview(target)
+    m.scrubTimer.control = "stop"
+    m.scrubTimer.control = "start"
+end sub
+
+function mediaTimeline() as object
+    if m.top.timeline = invalid
+        return Prairie.Timeline.fromPlan(invalid)
+    end if
+    return m.top.timeline
+end function
+
+function canSeekHere(target as float) as boolean
+    timeline = mediaTimeline()
+    produced = timeline.origin + m.video.duration
+    if produced < m.top.positionSeconds
+        produced = m.top.positionSeconds
+    end if
+    return Prairie.Timeline.canSeekLocally(timeline, target, produced)
+end function
+
+' Seek to target (media time): in the playing stream when it reaches there,
+' else ask MainScene for a new one.
+sub seekMedia(target as float)
+    if m.reanchoring
+        return
+    end if
+    delta = CInt(target - m.top.positionSeconds)
+    Prairie.BufferingQuality.onSeek(m.buffering, nowMs())
+    if m.top.canReanchor and not canSeekHere(target)
+        m.reanchoring = true
+        m.video.control = "pause"
+        m.top.positionSeconds = target
+        m.top.busy = true
+        m.top.seekRequested = target
+        return
+    end if
+    nativeTarget = target - mediaTimeline().origin
+    if nativeTarget < 0
+        nativeTarget = 0
+    end if
+    m.video.seek = nativeTarget
+    m.top.seekDelta = delta
+end sub
+
+' No new stream for the seek: carry on where the old one was.
+sub onSeekFailed()
+    m.reanchoring = false
+    m.top.busy = false
+    m.top.positionSeconds = mediaTimeline().origin + m.video.position
+    m.video.control = "resume"
+    showNotice(m.top.seekFailed)
+end sub
+
+sub commitScrub()
+    m.scrubTimer.control = "stop"
+    if m.scrubTarget < 0
+        return
+    end if
+    target = m.scrubTarget
+    m.scrubTarget = -1.0
+    m.scrubDir = 0
+    seekMedia(target)
+    paintProgress()
 end sub
 
 function nowMs() as integer
@@ -127,7 +629,10 @@ end sub
 ' ---- Skip intro / recap / credits ------------------------------------------
 
 sub refreshSkip()
-    segment = Prairie.Markers.activeSegment(m.top.markerSegments, m.top.positionSeconds)
+    segment = invalid
+    if not m.upNextVisible
+        segment = Prairie.Markers.activeSegment(m.top.markerSegments, m.top.positionSeconds)
+    end if
     key = Prairie.Markers.segmentKey(segment)
     if key = m.activeSkipKey
         return
@@ -135,23 +640,666 @@ sub refreshSkip()
     m.activeSkipKey = key
     m.activeSkip = segment
     if segment = invalid
-        m.skipGroup.visible = false
+        if m.skipGroup.visible
+            m.skipGroup.visible = false
+            onOverlayHidden()
+        end if
         return
     end if
     m.skipLabel.text = Prairie.Markers.skipLabel(segment.kind as string) + "  ·  OK"
+    ' A stadium as wide as its label (36 px padding).
+    m.skipLabel.width = 0
+    pillWidth = m.skipLabel.boundingRect().width + 72
+    m.skipLabel.width = pillWidth
+    m.skipBg.width = pillWidth
+    m.skipEdge.width = pillWidth
+    m.skipGroup.translation = [1866 - pillWidth, 666]
+    wasVisible = m.skipGroup.visible
     m.skipGroup.visible = true
+    if not wasVisible
+        onOverlayShown()
+    end if
+    paintSkipFocus()
+end sub
+
+' Focused, the pill is light with dark text; otherwise dark glass.
+sub paintSkipFocus()
+    if m.zone = "overlay" and overlayKind() = "skip"
+        m.skipBg.blendColor = m.colors.ink
+        m.skipBg.opacity = 1
+        m.skipEdge.opacity = 0
+        m.skipLabel.color = m.colors.bg
+    else
+        m.skipBg.blendColor = "0x0A0C10FF"
+        m.skipBg.opacity = 0.8
+        m.skipEdge.blendColor = m.colors.ink
+        m.skipEdge.opacity = 0.35
+        m.skipLabel.color = m.colors.ink
+    end if
 end sub
 
 sub skipActiveSegment()
     if m.activeSkip = invalid
         return
     end if
-    target = Prairie.Markers.skipTarget(m.activeSkip, m.video.duration)
+    target = Prairie.Markers.skipTarget(m.activeSkip, m.top.durationSeconds)
     m.activeSkip = invalid
     m.skipGroup.visible = false
-    Prairie.BufferingQuality.onSeek(m.buffering, nowMs())
-    m.video.seek = target
-    m.top.seekDelta = CInt(target - m.top.positionSeconds)
+    onOverlayHidden()
+    seekMedia(target)
+end sub
+
+' ---- Up Next ---------------------------------------------------------------
+
+sub onEpisodeContext()
+    refreshControlRow()
+    if m.upNextVisible
+        if not m.top.hasNext
+            hideUpNext()
+        else
+            paintUpNext()
+        end if
+        return
+    end if
+    updateUpNext(m.top.positionSeconds)
+end sub
+
+' Shows on entering the trailing credits / preview run (or one countdown
+' before the end) when there is a next episode; seeking back hides it.
+sub updateUpNext(seconds as float)
+    if m.switching or m.ended or m.reanchoring
+        return
+    end if
+    start = -1.0
+    if m.top.hasNext and m.top.upNextReady and m.started
+        start = Prairie.UpNext.regionStart(m.top.upNextSegments, m.top.durationSeconds, m.top.autoPlayNextPreview)
+    end if
+    if start < 0 or seconds < start
+        if m.upNextVisible
+            hideUpNext()
+        end if
+        return
+    end if
+    if m.upNextVisible or m.upNextDismissed
+        return
+    end if
+    showUpNext(m.top.autoPlayNext)
+end sub
+
+sub showUpNext(countdown as boolean)
+    m.upNextTimer.control = "stop"
+    m.upNextVisible = true
+    m.upNextLeft = -1
+    if countdown
+        m.upNextLeft = Prairie.UpNext.countdownSeconds()
+        m.upNextTimer.control = "start"
+    end if
+    paintUpNext()
+    m.upNextCard.visible = true
+    ' Up Next takes the skip pill's place.
+    if m.skipGroup.visible
+        m.skipGroup.visible = false
+    end if
+    m.activeSkipKey = "#"
+    m.activeSkip = invalid
+    onOverlayShown()
+end sub
+
+sub hideUpNext()
+    m.upNextTimer.control = "stop"
+    if not m.upNextVisible
+        return
+    end if
+    m.upNextVisible = false
+    m.upNextLeft = -1
+    m.upNextCard.visible = false
+    onOverlayHidden()
+    m.activeSkipKey = "#"
+    refreshSkip()
+end sub
+
+sub dismissUpNext()
+    m.upNextDismissed = true
+    hideUpNext()
+    if m.ended
+        m.top.exitRequested = true
+    end if
+end sub
+
+' The countdown holds while paused (not once the stream has ended).
+sub onUpNextTick()
+    if not m.upNextVisible or m.upNextLeft < 0
+        m.upNextTimer.control = "stop"
+        return
+    end if
+    if not m.ended and m.video.state <> "playing"
+        return
+    end if
+    m.upNextLeft = m.upNextLeft - 1
+    if m.upNextLeft > 0
+        paintUpNext()
+        return
+    end if
+    m.upNextTimer.control = "stop"
+    requestEpisode("upnext")
+end sub
+
+sub paintUpNext()
+    m.upNextEyebrow.text = Prairie.UpNext.eyebrow(m.upNextLeft, m.top.nextEpisodeCode)
+    if m.upNextLeft >= 0
+        m.upNextCancel.text = "Cancel"
+    else
+        m.upNextCancel.text = "Dismiss"
+    end if
+    titleText = m.top.nextEpisodeTitle
+    if titleText.len() = 0
+        titleText = "Next episode"
+    end if
+    m.upNextTitle.text = titleText
+    layoutUpNext()
+end sub
+
+' 27 / 21 px padding, at most 630 wide; eyebrow, a two-line title, buttons.
+sub layoutUpNext()
+    pad = 27
+    maxInner = 630 - pad * 2
+    m.upNextEyebrow.width = 0
+    inner = m.upNextEyebrow.boundingRect().width
+    m.upNextTitle.wrap = false
+    m.upNextTitle.width = 0
+    titleWidth = m.upNextTitle.boundingRect().width
+    if titleWidth > inner
+        inner = titleWidth
+    end if
+    buttonsWidth = m.upNextPlay.width + 15 + m.upNextCancel.width
+    if buttonsWidth > inner
+        inner = buttonsWidth
+    end if
+    if inner > maxInner
+        inner = maxInner
+    end if
+    m.upNextEyebrow.width = inner
+    m.upNextTitle.wrap = true
+    m.upNextTitle.width = inner
+    titleHeight = m.upNextTitle.boundingRect().height
+    if titleHeight < 45
+        titleHeight = 45
+    end if
+    m.upNextTitle.height = titleHeight
+    buttonsY = 54 + titleHeight + 18
+    m.upNextPlay.translation = [pad, buttonsY]
+    m.upNextCancel.translation = [pad + m.upNextPlay.width + 15, buttonsY]
+    m.upNextW = inner + pad * 2
+    m.upNextH = buttonsY + m.upNextPlay.height + 21
+    m.upNextBg.width = m.upNextW
+    m.upNextBg.height = m.upNextH
+    m.upNextEdge.width = m.upNextW
+    m.upNextEdge.height = m.upNextH
+    positionUpNext()
+end sub
+
+' Bottom right: above the control row when it shows.
+sub positionUpNext()
+    bottom = 84
+    if controlsShown()
+        bottom = 252
+    end if
+    m.upNextCard.translation = [1920 - 72 - m.upNextW, 1080 - bottom - m.upNextH]
+end sub
+
+sub activateOverlay()
+    kind = overlayKind()
+    if kind = "upnext"
+        if m.overlayIndex = 1
+            dismissUpNext()
+        else
+            requestEpisode("upnext")
+        end if
+    else if kind = "skip"
+        skipActiveSegment()
+    end if
+end sub
+
+sub moveOverlay(offset as integer)
+    if overlayKind() <> "upnext"
+        return
+    end if
+    target = m.overlayIndex + offset
+    if target >= 0 and target <= 1
+        m.overlayIndex = target
+        applyFocus()
+    end if
+end sub
+
+' Previous / next (resume) or Up Next (from 0:00): MainScene loads it and
+' replaces this player.
+sub requestEpisode(kind as string)
+    if m.switching
+        return
+    end if
+    if kind = "previous" and not m.top.hasPrevious
+        return
+    end if
+    if kind <> "previous" and not m.top.hasNext
+        return
+    end if
+    m.switching = true
+    m.upNextTimer.control = "stop"
+    if m.upNextVisible
+        hideUpNext()
+    end if
+    m.top.busy = true
+    m.top.episodeRequested = kind
+end sub
+
+' The requested episode cannot start: keep playing this one so the viewer
+' can try again, or leave when it has already ended (never sit on the last
+' frame).
+sub onEpisodeFailed()
+    m.switching = false
+    m.top.busy = false
+    if m.ended
+        m.top.exitRequested = true
+        return
+    end if
+    showNotice(m.top.episodeFailed)
+end sub
+
+' ---- Sleep timer -----------------------------------------------------------
+
+function nowSeconds() as integer
+    return CreateObject("roDateTime").AsSeconds()
+end function
+
+function sleepSecondsLeft() as integer
+    return Prairie.SleepTimer.remainingSeconds(m.top.sleepDeadline, nowSeconds())
+end function
+
+' Wall clock: keeps counting while paused and into the next episode.
+sub onSleepDeadline()
+    if sleepSecondsLeft() > 0
+        m.sleepTimer.control = "start"
+    else
+        m.sleepTimer.control = "stop"
+    end if
+    paintSleep()
+end sub
+
+sub onSleepTick()
+    if m.top.sleepDeadline > 0 and sleepSecondsLeft() <= 0
+        onSleepTimerFired()
+        return
+    end if
+    paintSleep()
+end sub
+
+sub paintSleep()
+    secondsLeft = sleepSecondsLeft()
+    if secondsLeft <= 0
+        m.sleepChip.visible = false
+    else
+        m.sleepChipLabel.width = 0
+        m.sleepChipLabel.text = Prairie.SleepTimer.formatCountdown(secondsLeft)
+        chipWidth = 60 + m.sleepChipLabel.boundingRect().width + 21
+        m.sleepChipFill.width = chipWidth
+        m.sleepChip.translation = [1866 - chipWidth, 48]
+        m.sleepChip.visible = true
+    end if
+    if m.sleepButton.selected <> (secondsLeft > 0)
+        m.sleepButton.selected = secondsLeft > 0
+    end if
+    if m.zone = "picker" and m.pickerKind = "sleep"
+        m.pickerItems = pickerItemsFor("sleep")
+        paintPicker()
+    end if
+end sub
+
+sub setSleepMinutes(minutes as integer)
+    if minutes <= 0
+        m.top.sleepDeadline = 0
+        return
+    end if
+    m.top.sleepDeadline = nowSeconds() + minutes * 60
+    showNotice("Sleep timer set for " + Prairie.SleepTimer.label(minutes))
+end sub
+
+' Pauses, or leaves if the episode already ended.
+sub onSleepTimerFired()
+    m.sleepTimer.control = "stop"
+    m.top.sleepDeadline = 0
+    if m.ended
+        m.top.exitRequested = true
+        return
+    end if
+    if m.zone = "picker"
+        closePicker()
+    end if
+    m.video.control = "pause"
+    m.top.isPaused = true
+    if m.upNextVisible
+        hideUpNext()
+    end if
+    showControls(true)
+    refreshStatus()
+    m.top.progressTick = true
+    showNotice("Sleep timer ended — paused")
+end sub
+
+sub showNotice(text as string)
+    m.noticeLabel.text = text
+    m.noticePill.visible = true
+    m.noticeTimer.control = "stop"
+    m.noticeTimer.control = "start"
+end sub
+
+sub onNoticeHide()
+    m.noticePill.visible = false
+end sub
+
+' ---- Subtitles (the Video node's in-stream text tracks) --------------------
+
+' Each new stream reports its tracks: put the current choice back on.
+sub onSubtitleTracks()
+    tracks = m.video.availableSubtitleTracks
+    if tracks = invalid
+        tracks = []
+    end if
+    m.subtitleTracks = tracks
+    print "[player] audio format "; m.video.audioFormat; " subtitle tracks "; tracks.count()
+    index = Prairie.Tracks.matchSubtitleTrack(tracks, m.top.subtitleLanguage)
+    if index >= 0
+        showSubtitleTrack(index, false)
+    else
+        subtitlesOff(false)
+    end if
+end sub
+
+sub showSubtitleTrack(index as integer, remember as boolean)
+    if index < 0 or index >= m.subtitleTracks.count()
+        return
+    end if
+    track = m.subtitleTracks[index]
+    trackName = ""
+    if track.TrackName <> invalid
+        trackName = track.TrackName as string
+    end if
+    m.video.subtitleTrack = trackName
+    m.video.globalCaptionMode = "On"
+    m.subtitleTrackName = trackName
+    if remember and track.Language <> invalid and (track.Language as string).trim().len() > 0
+        ' Carried to the next episode by language.
+        m.top.subtitleLanguage = track.Language as string
+    end if
+    refreshControlRow()
+end sub
+
+sub subtitlesOff(remember as boolean)
+    m.video.globalCaptionMode = "Off"
+    m.subtitleTrackName = ""
+    if remember
+        m.top.subtitleLanguage = ""
+    end if
+    refreshControlRow()
+end sub
+
+' ---- List picker (quality, audio, subtitles, sleep timer) ------------------
+
+function pickerVisibleRows() as integer
+    return 10
+end function
+
+sub createPickerRows()
+    m.pickerRows = []
+    for i = 0 to pickerVisibleRows() - 1
+        group = CreateObject("roSGNode", "Group")
+        group.translation = [0, i * 72]
+        fill = CreateObject("roSGNode", "Poster")
+        fill.uri = "pkg:/images/ui/fill-r15.9.png"
+        fill.width = 912
+        fill.height = 66
+        fill.translation = [0, 3]
+        fill.blendColor = m.colors.ink
+        fill.opacity = 0
+        label = CreateObject("roSGNode", "Label")
+        label.font = prairieFont(24)
+        label.translation = [24, 0]
+        label.width = 540
+        label.height = 72
+        label.vertAlign = "center"
+        sublabel = CreateObject("roSGNode", "Label")
+        sublabel.font = prairieFont(20)
+        sublabel.translation = [582, 0]
+        sublabel.width = 252
+        sublabel.height = 72
+        sublabel.horizAlign = "right"
+        sublabel.vertAlign = "center"
+        tick = CreateObject("roSGNode", "Poster")
+        tick.uri = "pkg:/images/icons/tick.png"
+        tick.width = 33
+        tick.height = 33
+        tick.translation = [855, 19]
+        group.appendChild(fill)
+        group.appendChild(label)
+        group.appendChild(sublabel)
+        group.appendChild(tick)
+        group.visible = false
+        m.pickerRowsGroup.appendChild(group)
+        m.pickerRows.push({ group: group, fill: fill, label: label, sublabel: sublabel, tick: tick })
+    end for
+end sub
+
+' [{label, sublabel, checked}] for one picker.
+function pickerItemsFor(kind as string) as object
+    items = []
+    if kind = "quality"
+        options = m.top.qualityOptions
+        if options <> invalid
+            for each opt in options
+                if opt <> invalid and opt.id <> invalid
+                    sublabel = ""
+                    if opt.sublabel <> invalid
+                        sublabel = opt.sublabel as string
+                    end if
+                    items.push({ label: opt.label as string, sublabel: sublabel, checked: (opt.id as string) = m.top.activeQualityId })
+                end if
+            end for
+        end if
+    else if kind = "audio"
+        tracks = m.top.audioTracks
+        if tracks <> invalid
+            for i = 0 to tracks.count() - 1
+                items.push({ label: tracks[i] as string, sublabel: "", checked: i = m.top.audioTrackIndex })
+            end for
+        end if
+    else if kind = "subtitles"
+        items.push({ label: "Off", sublabel: "", checked: m.subtitleTrackName.len() = 0 })
+        for i = 0 to m.subtitleTracks.count() - 1
+            track = m.subtitleTracks[i]
+            trackName = ""
+            if track <> invalid and track.TrackName <> invalid
+                trackName = track.TrackName as string
+            end if
+            checked = m.subtitleTrackName.len() > 0 and trackName = m.subtitleTrackName
+            items.push({ label: Prairie.Tracks.subtitleLabel(track, i), sublabel: "", checked: checked })
+        end for
+    else if kind = "sleep"
+        secondsLeft = sleepSecondsLeft()
+        offSublabel = ""
+        if secondsLeft > 0
+            offSublabel = Prairie.SleepTimer.formatCountdown(secondsLeft) + " left"
+        end if
+        items.push({ label: "Off", sublabel: offSublabel, checked: secondsLeft <= 0 })
+        for each minutes in Prairie.SleepTimer.presets()
+            items.push({ label: Prairie.SleepTimer.label(minutes), sublabel: "", checked: false })
+        end for
+    end if
+    return items
+end function
+
+function pickerTitleFor(kind as string) as string
+    if kind = "quality"
+        return "Quality"
+    else if kind = "audio"
+        return "Audio"
+    else if kind = "subtitles"
+        return "Subtitles"
+    end if
+    return "Sleep timer"
+end function
+
+sub openPicker(kind as string)
+    items = pickerItemsFor(kind)
+    if items.count() = 0
+        if kind = "quality"
+            showNotice("Quality ladder unavailable")
+        end if
+        return
+    end if
+    commitScrub()
+    if m.zone <> "picker"
+        m.pickerReturnZone = m.zone
+    end if
+    m.pickerKind = kind
+    m.pickerItems = items
+    m.pickerIndex = 0
+    for i = 0 to items.count() - 1
+        if items[i].checked = true
+            m.pickerIndex = i
+            exit for
+        end if
+    end for
+    m.pickerTop = 0
+    m.pickerTitle.text = pickerTitleFor(kind)
+    m.zone = "picker"
+    paintPicker()
+    m.picker.visible = true
+    m.chromeTimer.control = "stop"
+    applyFocus()
+end sub
+
+' Back from a picker: focus returns to where it was (the button that opened it).
+sub closePicker()
+    m.picker.visible = false
+    m.pickerKind = ""
+    m.zone = m.pickerReturnZone
+    if m.zone = "picker"
+        m.zone = "row"
+    end if
+    if not controlsShown() and (m.zone = "back" or m.zone = "seek" or m.zone = "row")
+        focusIdleOrOverlay()
+    else
+        applyFocus()
+    end if
+    if controlsShown()
+        restartChromeTimer()
+    end if
+    refreshStatus()
+end sub
+
+' A bottom sheet (bgElevated, Sora 24 rows, an amber tick on the current
+' choice), as Tizen/webOS's showModalBottomSheet; the window scrolls.
+sub paintPicker()
+    count = m.pickerItems.count()
+    visibleRows = count
+    if visibleRows > pickerVisibleRows()
+        visibleRows = pickerVisibleRows()
+    end if
+    if m.pickerIndex < m.pickerTop
+        m.pickerTop = m.pickerIndex
+    else if m.pickerIndex >= m.pickerTop + visibleRows
+        m.pickerTop = m.pickerIndex - visibleRows + 1
+    end if
+    if m.pickerTop > count - visibleRows
+        m.pickerTop = count - visibleRows
+    end if
+    if m.pickerTop < 0
+        m.pickerTop = 0
+    end if
+    sheetHeight = 96 + visibleRows * 72 + 30
+    m.pickerSheet.translation = [480, 1080 - sheetHeight]
+    ' Runs past the bottom edge so only the top corners are round.
+    m.pickerBg.height = sheetHeight + 30
+    for r = 0 to pickerVisibleRows() - 1
+        row = m.pickerRows[r]
+        index = m.pickerTop + r
+        if r < visibleRows and index < count
+            item = m.pickerItems[index]
+            focused = index = m.pickerIndex
+            row.label.text = item.label
+            row.sublabel.text = item.sublabel
+            row.tick.visible = item.checked = true
+            if focused
+                row.fill.opacity = 1
+                row.label.color = m.colors.bg
+                row.sublabel.color = m.colors.bgSoft
+                row.tick.blendColor = m.colors.amberDeep
+            else
+                row.fill.opacity = 0
+                row.label.color = m.colors.ink
+                row.sublabel.color = m.colors.muted
+                row.tick.blendColor = m.colors.amber
+            end if
+            row.group.visible = true
+        else
+            row.group.visible = false
+        end if
+    end for
+end sub
+
+sub movePicker(offset as integer)
+    target = m.pickerIndex + offset
+    if target < 0 or target >= m.pickerItems.count()
+        return
+    end if
+    m.pickerIndex = target
+    paintPicker()
+end sub
+
+sub selectPickerItem()
+    kind = m.pickerKind
+    index = m.pickerIndex
+    closePicker()
+    if kind = "quality"
+        selectQualityAtIndex(index)
+    else if kind = "audio"
+        if index <> m.top.audioTrackIndex
+            m.top.audioTrackRequested = index
+        end if
+    else if kind = "subtitles"
+        if index = 0
+            subtitlesOff(true)
+        else
+            showSubtitleTrack(index - 1, true)
+        end if
+    else if kind = "sleep"
+        if index = 0
+            setSleepMinutes(0)
+        else
+            presets = Prairie.SleepTimer.presets()
+            if index - 1 < presets.count()
+                setSleepMinutes(presets[index - 1])
+            end if
+        end if
+    end if
+    refreshControlRow()
+end sub
+
+' * opens the audio picker; with one (or unknown) track it asks MainScene,
+' which says there is no alternate track.
+sub openAudioShortcut()
+    tracks = m.top.audioTracks
+    if tracks <> invalid and tracks.count() > 1
+        openPicker("audio")
+    else
+        m.top.audioCycleRequested = true
+    end if
+end sub
+
+sub onAudioTrackIndex()
+    if m.zone = "picker" and m.pickerKind = "audio"
+        m.pickerItems = pickerItemsFor("audio")
+        paintPicker()
+    end if
 end sub
 
 ' ---- Buffering quality (Auto steps down after repeated stalls) -------------
@@ -192,7 +1340,7 @@ sub evaluateQualityStepDown()
     m.autoLowered = true
     m.stallTimer.control = "stop"
     Prairie.BufferingQuality.onQualityChanged(m.buffering, now)
-    m.qualityPillLabel.text = "Buffering · lowered quality to " + qualityLabel(nextId as string) + " · ▼ Restore"
+    m.qualityPillLabel.text = "Buffering · lowered quality to " + qualityLabel(nextId as string) + " · Down restores"
     m.qualityPill.visible = true
     m.qualityPillTimer.control = "stop"
     m.qualityPillTimer.control = "start"
@@ -229,7 +1377,7 @@ function qualityLabel(qualityId as string) as string
 end function
 
 sub onTitleText()
-    m.title.text = m.top.titleText
+    m.topTitle.text = m.top.titleText
 end sub
 
 sub onErrorText()
@@ -240,6 +1388,9 @@ end sub
 sub onBusy()
     if m.top.busy
         m.status.text = "Starting playback…"
+    else
+        m.reanchoring = false
+        refreshStatus()
     end if
     refreshSpinner()
 end sub
@@ -255,6 +1406,8 @@ sub onStreamUrl()
     if m.top.titleText.len() > 0
         content.title = m.top.titleText
     end if
+    m.reanchoring = false
+    onDuration()
     m.video.content = content
     m.video.control = "play"
     m.started = true
@@ -263,44 +1416,33 @@ sub onStreamUrl()
     m.top.isPaused = false
     refreshStatus()
     refreshStats()
+    if m.zone <> "picker"
+        showControls(false)
+    end if
 end sub
 
 sub onQualityOptions()
-    syncQualityIndex()
-    if m.qualityMenuOpen
-        paintQualityMenu()
+    refreshControlRow()
+    if m.zone = "picker" and m.pickerKind = "quality"
+        m.pickerItems = pickerItemsFor("quality")
+        paintPicker()
     end if
 end sub
 
 sub onActiveQualityId()
-    syncQualityIndex()
-    if m.qualityMenuOpen
-        paintQualityMenu()
+    refreshControlRow()
+    if m.zone = "picker" and m.pickerKind = "quality"
+        m.pickerItems = pickerItemsFor("quality")
+        paintPicker()
     end if
     refreshStatus()
     refreshStats()
 end sub
 
-sub syncQualityIndex()
-    options = m.top.qualityOptions
-    if options = invalid or options.count() = 0
-        m.qualityIndex = 0
-        return
-    end if
-    active = m.top.activeQualityId
-    for i = 0 to options.count() - 1
-        if options[i] <> invalid and (options[i].id as string) = active
-            m.qualityIndex = i
-            return
-        end if
-    end for
-    if m.qualityIndex >= options.count()
-        m.qualityIndex = 0
-    end if
-end sub
-
+' MainScene calls this when the player opens and after each stream (re)start:
+' restore the focus of the current zone.
 sub focusDefault()
-    m.video.setFocus(true)
+    applyFocus()
 end sub
 
 sub stopPlayback()
@@ -310,20 +1452,30 @@ sub stopPlayback()
     m.spinnerTimer.control = "stop"
     m.stallTimer.control = "stop"
     m.qualityPillTimer.control = "stop"
+    m.chromeTimer.control = "stop"
+    m.scrubTimer.control = "stop"
+    m.upNextTimer.control = "stop"
+    m.sleepTimer.control = "stop"
+    m.noticeTimer.control = "stop"
     m.spinner.control = "stop"
+    m.switching = true
     if m.video <> invalid
         m.video.control = "stop"
     end if
 end sub
 
 sub onPosition()
-    m.top.positionSeconds = m.video.position
+    if m.reanchoring
+        return
+    end if
+    m.top.positionSeconds = mediaTimeline().origin + m.video.position
     refreshSkip()
+    updateUpNext(m.top.positionSeconds)
     refreshStatus()
 end sub
 
 sub onDuration()
-    m.top.durationSeconds = m.video.duration
+    m.top.durationSeconds = Prairie.Timeline.duration(m.top.mediaDuration, mediaTimeline().origin, m.video.duration)
     refreshStatus()
 end sub
 
@@ -338,10 +1490,21 @@ sub onVideoState()
                 m.video.seek = m.top.startPosition
             end if
         end if
+        if controlsShown()
+            restartChromeTimer()
+        end if
     else if state = "paused"
         m.top.isPaused = true
-    else if state = "finished" or state = "error"
-        m.top.exitRequested = true
+    else if state = "finished"
+        ' Roku reports "finished" after an error too; keep the error showing.
+        if m.videoFailed <> true
+            onPlaybackEnded()
+        end if
+    else if state = "error"
+        ' Stay on the player with the reason (as Tizen/webOS's error panel
+        ' does) instead of closing at once; Back leaves. The full details go
+        ' to the debug console.
+        showVideoError()
     end if
     onBufferingState(state)
     refreshSpinner()
@@ -349,25 +1512,61 @@ sub onVideoState()
     refreshStats()
 end sub
 
-sub refreshStatus()
-    if m.qualityMenuOpen
+' End of the episode: the next one right away when autoplay is on (unless
+' the viewer cancelled Up Next), otherwise leave. Never sit on the last frame.
+sub onPlaybackEnded()
+    if m.ended or m.switching
         return
     end if
-    positionSec = CInt(m.top.positionSeconds)
-    durationSec = CInt(m.top.durationSeconds)
-    pauseLabel = "Playing"
+    m.ended = true
+    if m.top.hasNext and m.top.autoPlayNext and not m.upNextDismissed
+        requestEpisode("upnext")
+        return
+    end if
+    m.top.exitRequested = true
+end sub
+
+sub showVideoError()
+    m.videoFailed = true
+    message = "Playback failed"
+    if m.video.errorMsg <> invalid and (m.video.errorMsg as string).len() > 0
+        message = message + ": " + (m.video.errorMsg as string)
+    end if
+    if m.video.errorStr <> invalid and (m.video.errorStr as string).len() > 0
+        message = message + " (" + (m.video.errorStr as string) + ")"
+    end if
+    print "[player] video error "; m.video.errorCode; " "; message
+    if m.video.errorInfo <> invalid
+        print "[player] errorInfo "; FormatJson(m.video.errorInfo)
+    end if
+    print "[player] streamFormat "; m.video.content.streamFormat
+    m.top.busy = false
+    m.top.errorText = message + ". Press Back to return."
+end sub
+
+sub refreshStatus()
+    paintProgress()
+    if m.top.busy
+        return
+    end if
+    ' The meta line under the title, as on Tizen/webOS: "TV player · Remux ·
+    ' Auto", then "Paused" when paused. Times live on the seek bar.
+    parts = ["TV player"]
+    method = LCase(m.top.statsPlayMethod)
+    if method = "direct"
+        parts.push("Direct")
+    else if method = "remux"
+        parts.push("Remux")
+    else if method = "transcode"
+        parts.push("Transcode")
+    end if
+    if m.top.activeQualityId.len() > 0
+        parts.push(qualityLabel(m.top.activeQualityId))
+    end if
     if m.top.isPaused
-        pauseLabel = "Paused"
+        parts.push("Paused")
     end if
-    qualityHint = m.top.activeQualityId
-    if qualityHint.len() = 0
-        qualityHint = "—"
-    end if
-    restoreHint = ""
-    if m.autoLowered
-        restoreHint = " · ▼ restore Auto"
-    end if
-    m.status.text = pauseLabel + " · " + positionSec.toStr() + "s / " + durationSec.toStr() + "s · ↑ quality · ★ audio · replay stats · ←/→ ±15s · Back exits · " + qualityHint + restoreHint
+    m.status.text = parts.join(" · ")
 end sub
 
 sub onProgressFire()
@@ -375,22 +1574,38 @@ sub onProgressFire()
 end sub
 
 sub seekBy(delta as integer)
-    nextPos = m.video.position + delta
-    if nextPos < 0
-        nextPos = 0
+    if m.reanchoring
+        return
     end if
-    duration = m.video.duration
-    if duration > 0 and nextPos > duration
-        nextPos = duration
+    base = m.top.positionSeconds
+    if m.scrubTarget >= 0
+        base = m.scrubTarget
     end if
-    Prairie.BufferingQuality.onSeek(m.buffering, nowMs())
-    m.video.seek = nextPos
-    m.top.seekDelta = delta
+    nextPos = Prairie.Timeline.clamp(base + delta, m.top.durationSeconds)
+    if m.top.canReanchor and not canSeekHere(nextPos)
+        ' A new stream is slow to open: wait for the presses to pause.
+        holdScrub(nextPos)
+        return
+    end if
+    m.scrubTimer.control = "stop"
+    m.scrubTarget = -1.0
+    m.scrubDir = 0
+    seekMedia(nextPos)
     showSeekPreview(nextPos)
 end sub
 
+' The time bubble (with a trickplay tile when there is one), centred over
+' that point of the seek bar.
 sub showSeekPreview(seconds as float)
+    m.seekPreviewShownMs = nowMs()
     m.seekTimeLabel.text = Prairie.Trickplay.formatSeekTime(seconds)
+    previewX = 222 + Int(m.progressTrack.width * seekFraction(seconds)) - 180
+    if previewX < 54
+        previewX = 54
+    else if previewX > 1866 - 360
+        previewX = 1866 - 360
+    end if
+    m.seekPreviewGroup.translation = [previewX, 588]
     tile = Prairie.Trickplay.resolveTile(m.top.trickplay, seconds)
     previewW = 320
     previewH = 180
@@ -432,7 +1647,21 @@ sub showSeekPreview(seconds as float)
     m.seekPreviewTimer.control = "start"
 end sub
 
+' Load the sheet for where playback is, so the first preview is ready.
+sub onTrickplay()
+    tile = Prairie.Trickplay.resolveTile(m.top.trickplay, m.top.positionSeconds)
+    if tile <> invalid and not m.seekPreviewGroup.visible
+        m.seekTilePoster.uri = tile.url as string
+    end if
+end sub
+
 sub onSeekPreviewHide()
+    ' Still scrubbing, or the picture is still on its way (8 s at most).
+    loadingTile = m.seekTilePoster.visible and m.seekTilePoster.loadStatus = "loading" and nowMs() - m.seekPreviewShownMs < 8000
+    if m.scrubTarget >= 0 or loadingTile
+        m.seekPreviewTimer.control = "start"
+        return
+    end if
     m.seekPreviewGroup.visible = false
 end sub
 
@@ -493,62 +1722,12 @@ function blankDash(value as string) as string
     return value
 end function
 
-sub openQualityMenu()
+sub selectQualityAtIndex(index as integer)
     options = m.top.qualityOptions
-    if options = invalid or options.count() = 0
-        m.status.text = "Quality ladder unavailable"
+    if options = invalid or index < 0 or index >= options.count()
         return
     end if
-    m.qualityMenuOpen = true
-    syncQualityIndex()
-    paintQualityMenu()
-    m.qualityBg.visible = true
-    m.qualityTitle.visible = true
-    m.qualityList.visible = true
-end sub
-
-sub closeQualityMenu()
-    m.qualityMenuOpen = false
-    m.qualityBg.visible = false
-    m.qualityTitle.visible = false
-    m.qualityList.visible = false
-    refreshStatus()
-end sub
-
-sub paintQualityMenu()
-    options = m.top.qualityOptions
-    if options = invalid
-        return
-    end if
-    lines = []
-    for i = 0 to options.count() - 1
-        opt = options[i]
-        if opt <> invalid
-            marker = "  "
-            if i = m.qualityIndex
-                marker = "> "
-            end if
-            active = ""
-            if (opt.id as string) = m.top.activeQualityId
-                active = " ●"
-            end if
-            line = marker + (opt.label as string) + active
-            if opt.sublabel <> invalid and (opt.sublabel as string).len() > 0
-                line = line + "  " + (opt.sublabel as string)
-            end if
-            lines.push(line)
-        end if
-    end for
-    m.qualityList.text = lines.join(Chr(10))
-    m.status.text = "Quality · ↑/↓ move · OK select · Back closes"
-end sub
-
-sub selectQualityAtIndex()
-    options = m.top.qualityOptions
-    if options = invalid or m.qualityIndex < 0 or m.qualityIndex >= options.count()
-        return
-    end if
-    opt = options[m.qualityIndex]
+    opt = options[index]
     if opt = invalid or opt.id = invalid
         return
     end if
@@ -557,85 +1736,167 @@ sub selectQualityAtIndex()
     hideQualityPill()
     Prairie.BufferingQuality.onQualityChanged(m.buffering, nowMs())
     m.top.qualityChangeRequested = opt.id as string
-    closeQualityMenu()
 end sub
+
+' ---- Keys ------------------------------------------------------------------
 
 function onKeyEvent(key as string, press as boolean) as boolean
     if not press
         return false
     end if
 
-    if m.qualityMenuOpen
-        if key = "back"
-            closeQualityMenu()
-            return true
+    ' Media keys work everywhere.
+    if key = "play"
+        togglePlay()
+        if controlsShown()
+            restartChromeTimer()
+        else if m.top.isPaused and m.zone <> "picker"
+            ' Paused from the remote: show where playback stands.
+            showControls(false)
         end if
-        if key = "up"
-            if m.qualityIndex > 0
-                m.qualityIndex = m.qualityIndex - 1
-                paintQualityMenu()
-            end if
-            return true
+        return true
+    end if
+    if key = "fastforward" or key = "rewind"
+        if key = "fastforward"
+            seekBy(15)
+        else
+            seekBy(-15)
         end if
-        if key = "down"
-            options = m.top.qualityOptions
-            if options <> invalid and m.qualityIndex < options.count() - 1
-                m.qualityIndex = m.qualityIndex + 1
-                paintQualityMenu()
-            end if
-            return true
-        end if
-        if key = "OK" or key = "play"
-            selectQualityAtIndex()
-            return true
+        if m.zone <> "picker"
+            showControls(false)
         end if
         return true
     end if
 
-    if key = "back"
-        m.top.exitRequested = true
-        return true
+    if m.zone = "picker"
+        return onPickerKey(key)
     end if
-    if key = "up"
-        openQualityMenu()
+
+    if key = "options"
+        print "[player] options key"
+        openAudioShortcut()
         return true
     end if
     if key = "replay" or key = "info"
         toggleStats()
+        refreshControlRow()
         return true
     end if
-    if key = "OK" and m.activeSkip <> invalid
-        skipActiveSegment()
+
+    if not controlsShown()
+        return onHiddenKey(key)
+    end if
+
+    restartChromeTimer()
+    if key = "back"
+        if m.videoFailed or not m.started
+            ' Nothing playing (still starting, or failed): Back leaves.
+            m.top.exitRequested = true
+        else
+            hideControls()
+        end if
         return true
     end if
-    if key = "down" and m.autoLowered
+    zone = m.zone
+    if zone = "back"
+        if key = "OK"
+            m.top.exitRequested = true
+        else if key = "down"
+            m.zone = "seek"
+            applyFocus()
+        end if
+    else if zone = "seek"
+        if key = "left"
+            scrub(-1)
+        else if key = "right"
+            scrub(1)
+        else if key = "OK"
+            commitScrub()
+        else if key = "up"
+            commitScrub()
+            if overlayKind() <> ""
+                m.zone = "overlay"
+                m.overlayIndex = 0
+            else
+                m.zone = "back"
+            end if
+            applyFocus()
+        else if key = "down"
+            commitScrub()
+            m.zone = "row"
+            m.rowFocus = m.playButton
+            applyFocus()
+        end if
+    else if zone = "row"
+        if key = "left"
+            moveRow(-1)
+        else if key = "right"
+            moveRow(1)
+        else if key = "OK"
+            activateRowButton(m.rowFocus)
+        else if key = "up"
+            m.zone = "seek"
+            applyFocus()
+        end if
+    else if zone = "overlay"
+        if key = "left"
+            moveOverlay(-1)
+        else if key = "right"
+            moveOverlay(1)
+        else if key = "OK"
+            activateOverlay()
+        else if key = "down"
+            m.zone = "seek"
+            applyFocus()
+        else if key = "up"
+            m.zone = "back"
+            applyFocus()
+        end if
+    else
+        showControls(true)
+    end if
+    return true
+end function
+
+' Controls hidden: Back leaves; an overlay button (skip / Up Next) takes OK
+' and Left / Right; anything else brings the controls back on Play.
+function onHiddenKey(key as string) as boolean
+    if key = "back"
+        m.top.exitRequested = true
+        return true
+    end if
+    if key = "down" and m.autoLowered and m.qualityPill.visible
         restoreAutoQuality()
         refreshStatus()
         return true
     end if
-    if key = "OK" or key = "play"
-        if m.top.isPaused
-            m.video.control = "resume"
-            m.top.isPaused = false
-        else
-            m.video.control = "pause"
-            m.top.isPaused = true
+    if m.zone = "overlay" and overlayKind() <> ""
+        if key = "OK"
+            activateOverlay()
+            return true
         end if
-        refreshStatus()
-        m.top.progressTick = true
-        return true
+        if key = "left"
+            moveOverlay(-1)
+            return true
+        end if
+        if key = "right"
+            moveOverlay(1)
+            return true
+        end if
     end if
-    if key = "left" or key = "rewind"
-        seekBy(-15)
-        return true
+    showControls(true)
+    return true
+end function
+
+function onPickerKey(key as string) as boolean
+    if key = "back"
+        closePicker()
+    else if key = "up"
+        movePicker(-1)
+    else if key = "down"
+        movePicker(1)
+    else if key = "OK"
+        selectPickerItem()
     end if
-    if key = "right" or key = "fastforward"
-        seekBy(15)
-        return true
-    end if
-    if key = "options"
-        m.top.audioCycleRequested = true
-        return true
-    end if
-    return false
+    return true
 end function

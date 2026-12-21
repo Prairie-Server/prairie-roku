@@ -1,73 +1,162 @@
 import "pkg:/source/lib/Theme.bs"
 import "pkg:/source/lib/ArtworkUrl.bs"
+import "pkg:/source/lib/BoxSets.bs"
+import "pkg:/source/lib/HomeCards.bs"
 import "pkg:/source/lib/WatchedState.bs"
 
+' Layout (search_screen.dart x 1.5): 36 px margins, the field and button 72
+' tall at y 144, the results 8 cards (210 + 24 gap) wide.
+function resultColumns() as integer
+    return 8
+end function
+
 sub init()
-    colors = Prairie.Theme.colors()
-    m.top.findNode("backdrop").color = colors.bg
-    m.title = m.top.findNode("title")
-    m.lede = m.top.findNode("lede")
+    m.colors = Prairie.Theme.colors()
+    m.topNav = m.top.findNode("topNav")
     m.queryInput = m.top.findNode("queryInput")
-    m.searchBg = m.top.findNode("searchBg")
-    m.searchLabel = m.top.findNode("searchLabel")
+    m.searchButton = m.top.findNode("searchButton")
     m.errorLabel = m.top.findNode("errorLabel")
     m.statusLabel = m.top.findNode("statusLabel")
     m.results = m.top.findNode("results")
 
-    m.title.color = colors.ink
-    m.lede.color = colors.muted
-    m.searchBg.color = colors.amber
-    m.searchLabel.color = colors.bg
-    m.errorLabel.color = colors.danger
-    m.statusLabel.color = colors.muted
+    m.errorLabel.font = prairieFont(21)
+    m.statusLabel.font = prairieFont(21)
+    m.errorLabel.color = m.colors.danger
+    m.statusLabel.color = m.colors.muted
+    m.results.rowLabelFont = prairieDisplayFont(33)
+    m.results.rowLabelColor = m.colors.ink
+    m.lastQuery = ""
 
+    ' The button keeps the width of its longer label, so the field never jumps.
+    m.searchButton.text = "Searching…"
+    m.searchButton.minWidth = m.searchButton.width
+    m.searchButton.text = "Search"
+    layoutInputRow()
+
+    m.topNav.selectedId = "search"
     m.top.observeField("items", "onItems")
     m.top.observeField("requestItems", "onItems")
     m.top.observeField("errorText", "onErrorText")
     m.top.observeField("statusText", "onStatusText")
     m.top.observeField("busy", "onBusy")
+    m.top.observeField("navEntries", "onNavEntries")
+    m.top.observeField("profileName", "onNavEntries")
     m.results.observeField("rowItemSelected", "onItemSelected")
+    m.topNav.observeField("activatedId", "onNavActivated")
+    onNavEntries()
 end sub
+
+sub layoutInputRow()
+    buttonWidth = m.searchButton.width
+    fieldWidth = 1848 - buttonWidth - 18
+    m.queryInput.width = fieldWidth
+    m.searchButton.translation = [36 + fieldWidth + 18, 144]
+end sub
+
+' ---------------------------------------------------------------- nav ----
+
+' The screen's entries plus the trailing profile entry (the avatar).
+sub onNavEntries()
+    entries = []
+    if m.top.navEntries <> invalid
+        for each entry in m.top.navEntries
+            entries.push(entry)
+        end for
+    end if
+    profileLabel = "Profile"
+    if m.top.profileName.len() > 0
+        profileLabel = m.top.profileName
+    end if
+    entries.push({ id: "profile", label: profileLabel })
+    m.topNav.entries = entries
+end sub
+
+sub onNavActivated()
+    entryId = m.topNav.activatedId
+    if entryId = "search"
+        focusDefault()
+        return
+    end if
+    m.top.navRequested = entryId
+end sub
+
+' ------------------------------------------------------------- status ----
 
 sub onErrorText()
     m.errorLabel.text = m.top.errorText
+    paintStatus()
 end sub
 
+' "No matches" names the query, as on Tizen/webOS.
 sub onStatusText()
-    m.statusLabel.text = m.top.statusText
+    status = m.top.statusText
+    if status = "No matches" and m.lastQuery.len() > 0
+        status = "No matches for " + Chr(34) + m.lastQuery + Chr(34) + "."
+    end if
+    m.statusLabel.text = status
+    paintStatus()
+end sub
+
+' The error line replaces the status line while there is one.
+sub paintStatus()
+    hasError = m.top.errorText.len() > 0
+    m.errorLabel.visible = hasError
+    m.statusLabel.visible = not hasError
 end sub
 
 sub onBusy()
     if m.top.busy
-        m.searchLabel.text = "🔍 Searching…"
+        m.searchButton.text = "Searching…"
     else
-        m.searchLabel.text = "🔍 Search"
+        m.searchButton.text = "Search"
     end if
 end sub
 
-' Library matches (box sets first) in rows of eight; with requests on, the
-' titles not in the library follow under "Available to request".
+' ------------------------------------------------------------ results ----
+
+' Box sets, then library matches, then (with requests on) the titles not in
+' the library, each in rows of eight; with more than one group each group's
+' first row carries its heading.
 sub onItems()
+    boxSets = []
+    titles = []
+    if m.top.items <> invalid
+        for each entry in m.top.items
+            if Prairie.BoxSets.parseCardId(entry.content_id) <> invalid
+                boxSets.push(entry)
+            else
+                titles.push(entry)
+            end if
+        end for
+    end if
+    requestItems = []
+    if m.top.requestItems <> invalid
+        requestItems = m.top.requestItems
+    end if
+    groups = 0
+    for each bucket in [boxSets, titles, requestItems]
+        if bucket.count() > 0
+            groups = groups + 1
+        end if
+    end for
+    labelled = groups > 1
+
     content = CreateObject("roSGNode", "ContentNode")
-    requestItems = m.top.requestItems
-    labelled = requestItems <> invalid and requestItems.count() > 0
-    appendRows(content, m.top.items, "In your libraries", labelled)
+    appendRows(content, boxSets, "Box sets", labelled)
+    appendRows(content, titles, "In your libraries", labelled)
     appendRows(content, requestItems, "Available to request", labelled)
     if labelled
         m.results.showRowLabel = [true]
-        m.results.itemSize = [1800, 340]
+        m.results.itemSize = [1848, 498]
     else
         m.results.showRowLabel = [false]
-        m.results.itemSize = [1800, 300]
+        m.results.itemSize = [1848, 462]
     end if
     m.results.content = content
 end sub
 
-sub appendRows(content as object, items as dynamic, heading as string, labelled as boolean)
-    if items = invalid
-        return
-    end if
-    columns = 8
+sub appendRows(content as object, items as object, heading as string, labelled as boolean)
+    columns = resultColumns()
     row = invalid
     index = 0
     for each entry in items
@@ -91,10 +180,23 @@ sub appendRows(content as object, items as dynamic, heading as string, labelled 
             contentId = entry.content_id as string
         end if
         node.id = contentId
-        node.addFields({ contentId: contentId, watched: Prairie.WatchedState.isWatched(entry) })
+        node.addFields({
+            cardKind: "poster",
+            subtitle: Prairie.HomeCards.subtitle(entry),
+            meta: "",
+            progress: Prairie.HomeCards.progress(entry),
+            contentId: contentId,
+            watched: Prairie.WatchedState.isWatched(entry),
+            favorite: Prairie.HomeCards.isFavorite(entry)
+        })
         index = index + 1
     end for
 end sub
+
+function hasResults() as boolean
+    content = m.results.content
+    return content <> invalid and content.getChildCount() > 0
+end function
 
 sub focusDefault()
     m.queryInput.setFocus(true)
@@ -105,6 +207,7 @@ sub submitSearch()
         return
     end if
     query = m.queryInput.text.trim()
+    m.lastQuery = query
     m.top.errorText = ""
     m.top.submitQuery = query
 end sub
@@ -152,6 +255,13 @@ function requestCardOptions(list as object) as boolean
     return true
 end function
 
+' Typing a query on the keyboard runs the search.
+sub keyboardEntered(field as object)
+    if field.isSameNode(m.queryInput)
+        submitSearch()
+    end if
+end sub
+
 function onKeyEvent(key as string, press as boolean) as boolean
     if not press
         return false
@@ -163,26 +273,41 @@ function onKeyEvent(key as string, press as boolean) as boolean
     if key = "options"
         return requestCardOptions(m.results)
     end if
-    if key = "OK" or key = "play"
-        if m.searchBg.isInFocusChain() or m.queryInput.isInFocusChain()
-            submitSearch()
+    if m.topNav.isInFocusChain()
+        if key = "down"
+            focusDefault()
             return true
         end if
+        return false
+    end if
+    inputRow = m.queryInput.isInFocusChain() or m.searchButton.isInFocusChain()
+    if key = "OK" and m.queryInput.hasFocus()
+        openKeyboard(m.queryInput, "Search")
+        return true
+    end if
+    if (key = "OK" or key = "play") and inputRow
+        submitSearch()
+        return true
     end if
     if key = "right" and m.queryInput.isInFocusChain()
-        m.searchBg.setFocus(true)
+        m.searchButton.setFocus(true)
         return true
-    else if key = "left" and m.searchBg.isInFocusChain()
+    else if key = "left" and m.searchButton.isInFocusChain()
         m.queryInput.setFocus(true)
         return true
-    else if key = "down"
-        if m.queryInput.isInFocusChain() or m.searchBg.isInFocusChain()
+    else if key = "down" and inputRow
+        if hasResults()
             m.results.setFocus(true)
+        end if
+        return true
+    else if key = "up"
+        if m.results.isInFocusChain()
+            m.queryInput.setFocus(true)
+            return true
+        else if inputRow
+            m.topNav.callFunc("focusSelected")
             return true
         end if
-    else if key = "up" and m.results.isInFocusChain()
-        m.queryInput.setFocus(true)
-        return true
     end if
     return false
 end function

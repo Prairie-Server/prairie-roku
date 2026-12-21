@@ -1,4 +1,15 @@
 <?xml version="1.0" encoding="utf-8" ?>
+<!--
+  Search, as on Tizen/webOS (screens/search_screen.dart) at 1.5x: the nav bar
+  (Search active), the query field filling the row with a primary Search
+  button, a status line, then the matches as poster cards (HomeCard) in rows
+  of eight: box sets, library titles and, with requests on, "Available to
+  request". The focused row stays at the top (fixedFocus), so focus never
+  leaves the screen.
+
+  Focus: the field first; Right to Search; Down to the results, Up from their
+  first row back to the field; Up from the field to the nav bar.
+-->
 <component name="SearchScreen" extends="Group">
     <interface>
         <field id="items" type="array" />
@@ -6,6 +17,9 @@
         <field id="busy" type="bool" value="false" />
         <field id="errorText" type="string" value="" />
         <field id="statusText" type="string" value="" />
+        <field id="navEntries" type="array" />
+        <field id="profileName" type="string" value="" />
+        <field id="navRequested" type="string" value="" alwaysNotify="true" />
         <field id="submitQuery" type="string" value="" alwaysNotify="true" />
         <field id="selectedContentId" type="string" value="" alwaysNotify="true" />
         <field id="cardOptionsRequested" type="assocarray" alwaysNotify="true" />
@@ -13,71 +27,34 @@
         <function name="focusDefault" />
     </interface>
     <script type="text/brightscript" uri="SearchScreen.bs" />
+    <script type="text/brightscript" uri="pkg:/components/Fonts.bs" />
+    <script type="text/brightscript" uri="pkg:/components/KeyboardInput.bs" />
     <children>
-        <Rectangle id="backdrop" width="1920" height="1080" color="0x141820FF" />
-        <Label
-            id="title"
-            text="Search"
-            translation="[80, 60]"
-            color="0xF3EFE6FF"
-            font="font:LargeBoldSystemFont"
-        />
-        <Label
-            id="lede"
-            text="Find movies, shows, and episodes across your libraries."
-            translation="[80, 140]"
-            width="1200"
-            color="0x9AA3B2FF"
-            font="font:MediumSystemFont"
-        />
-        <TextEditBox
-            id="queryInput"
-            translation="[80, 220]"
-            width="700"
-            hintText="Title…"
-            maxTextLength="120"
-            showKeyboardOnFocus="true"
-        />
-        <Rectangle id="searchBg" translation="[820, 220]" width="260" height="60" color="0xE0A84AFF" focusable="true">
-            <Label
-                id="searchLabel"
-                text="🔍 Search"
-                width="260"
-                height="60"
-                horizAlign="center"
-                vertAlign="center"
-                color="0x141820FF"
-                font="font:MediumBoldSystemFont"
-            />
-        </Rectangle>
-        <Label
-            id="errorLabel"
-            text=""
-            translation="[80, 300]"
-            width="1400"
-            color="0xE07070FF"
-            font="font:SmallSystemFont"
-        />
-        <Label
-            id="statusLabel"
-            text=""
-            translation="[80, 340]"
-            width="1400"
-            color="0x9AA3B2FF"
-            font="font:SmallSystemFont"
-        />
+        <Poster id="backdrop" uri="pkg:/images/ui/page-bg.png" width="1920" height="1080" />
+
+        <PrairieTextField id="queryInput" translation="[36, 144]" width="1500" hintText="Title…" maxTextLength="120" />
+        <PrairieButton id="searchButton" translation="[1554, 144]" text="Search" icon="search" primary="true" />
+
+        <Label id="errorLabel" text="" translation="[36, 234]" width="1848" height="33" vertAlign="center" color="0xE07070FF" />
+        <Label id="statusLabel" text="" translation="[36, 234]" width="1848" height="33" vertAlign="center" color="0x9AA3B2FF" />
+
         <RowList
             id="results"
-            translation="[60, 400]"
-            itemComponentName="PosterCard"
-            itemSize="[1800, 300]"
-            rowItemSize="[[160, 280]]"
+            translation="[24, 300]"
+            itemComponentName="HomeCard"
+            itemSize="[1848, 438]"
+            rowItemSize="[[210, 438]]"
             numRows="2"
-            itemSpacing="[0, 24]"
-            rowItemSpacing="[[32, 0]]"
+            itemSpacing="[0, 36]"
+            rowItemSpacing="[[24, 0]]"
             showRowLabel="[false]"
-            rowLabelOffset="[[0, 12]]"
+            rowLabelOffset="[[12, 12]]"
+            rowLabelColor="0xF3EFE6FF"
             drawFocusFeedback="false"
+            vertFocusAnimationStyle="fixedFocus"
+            rowFocusAnimationStyle="floatingFocus"
         />
+
+        <TopNav id="topNav" />
     </children>
 </component>

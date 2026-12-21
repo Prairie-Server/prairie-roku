@@ -204,18 +204,29 @@ namespace Prairie.Discover
     end function
 
     function collectScanCidrs(extraCidrs as object) as object
+        return scanCidrsFor(localIpv4Addresses(), extraCidrs)
+    end function
+
+    ' Networks to sweep: the /24 of each of this device's addresses. The
+    ' common home ranges are only a fallback when the device's own network is
+    ' unknown; sweeping them as well would quadruple a scan for networks the
+    ' server cannot be on. Saved extra ranges are always included.
+    function scanCidrsFor(localIps as object, extraCidrs as object) as object
         cidrs = []
         cidrSeen = {}
-        localIps = localIpv4Addresses()
         for each ip in localIps
-            cidr = subnetCidrForIp(ip)
-            if cidr.len() > 0
-                pushUnique(cidrs, cidrSeen, cidr)
+            if not (ip as string).startsWith("127.")
+                cidr = subnetCidrForIp(ip as string)
+                if cidr.len() > 0
+                    pushUnique(cidrs, cidrSeen, cidr)
+                end if
             end if
         end for
-        for each cidr in commonCidrs()
-            pushUnique(cidrs, cidrSeen, cidr)
-        end for
+        if cidrs.count() = 0
+            for each cidr in commonCidrs()
+                pushUnique(cidrs, cidrSeen, cidr)
+            end for
+        end if
         if type(extraCidrs) = "roArray"
             for each cidr in extraCidrs
                 if cidr <> invalid

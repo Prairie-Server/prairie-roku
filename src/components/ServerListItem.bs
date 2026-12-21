@@ -1,0 +1,35 @@
+import "pkg:/source/lib/Theme.bs"
+
+sub init()
+    m.colors = Prairie.Theme.colors()
+    m.fill = m.top.findNode("fill")
+    m.glyph = m.top.findNode("glyph")
+    m.titleText = m.top.findNode("titleText")
+    m.subtitleText = m.top.findNode("subtitleText")
+    m.titleText.font = prairieFont(24)
+    m.subtitleText.font = prairieFont(21)
+    m.top.focusable = true
+    m.top.observeField("focusedChild", "paint")
+    layout()
+end sub
+
+sub layout()
+    width = m.top.itemWidth
+    m.fill.width = width
+    m.glyph.uri = "pkg:/images/icons/" + m.top.icon + ".png"
+    m.titleText.text = m.top.title
+    m.titleText.width = width - 84 - 24
+    m.subtitleText.text = m.top.subtitle
+    m.subtitleText.width = width - 84 - 24
+    paint()
+end sub
+
+sub paint()
+    if m.top.hasFocus()
+        m.fill.blendColor = "0x6C4D19FF"
+        m.subtitleText.color = "0xF3EFE6D9"
+    else
+        m.fill.blendColor = m.colors.bgElevated
+        m.subtitleText.color = m.colors.muted
+    end if
+end sub

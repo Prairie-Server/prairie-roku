@@ -52,6 +52,41 @@ namespace Prairie.Markers
         return sortByStart(timeline)
     end function
 
+    ' The credits and next-episode previews, in time order, for Up Next
+    ' (UpNext.regionStart): every marker_segments occurrence, else the
+    ' singular credits field.
+    function upNextTimelineFrom(source as dynamic) as object
+        timeline = []
+        if source = invalid or type(source) <> "roAssociativeArray"
+            return timeline
+        end if
+        hasCredits = false
+        segments = source.marker_segments
+        if segments <> invalid and type(segments) = "roArray"
+            for each raw in segments
+                if type(raw) = "roAssociativeArray" and (type(raw.kind) = "roString" or type(raw.kind) = "String")
+                    kind = LCase(raw.kind as string)
+                    if kind = "credits" or kind = "preview"
+                        segment = rangeFrom(raw, kind)
+                        if segment <> invalid
+                            timeline.push(segment)
+                            if kind = "credits"
+                                hasCredits = true
+                            end if
+                        end if
+                    end if
+                end if
+            end for
+        end if
+        if not hasCredits
+            segment = segmentFrom(source.credits, "credits")
+            if segment <> invalid
+                timeline.push(segment)
+            end if
+        end if
+        return sortByStart(timeline)
+    end function
+
     function sortByStart(segments as object) as object
         sorted = []
         for each segment in segments
@@ -94,6 +129,11 @@ namespace Prairie.Markers
         if not isSkippableKind(kind)
             return invalid
         end if
+        return rangeFrom(raw, kind)
+    end function
+
+    ' {kind, start, end} from a marker's start/end fields, or invalid.
+    function rangeFrom(raw as object, kind as string) as dynamic
         startValue = raw.start_seconds
         if startValue = invalid
             startValue = raw.start

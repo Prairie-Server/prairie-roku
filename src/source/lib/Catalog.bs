@@ -116,6 +116,26 @@ namespace Prairie.Catalog
         return code
     end function
 
+    ' Episode tile under the season chips, where the season is already
+    ' chosen: "2. Title", or "Episode 2" when it has no title of its own.
+    function episodeTileTitle(episode as object) as string
+        title = ""
+        if episode.title <> invalid
+            title = (episode.title as string).trim()
+        end if
+        if not isNumber(episode.episode_number)
+            if title.len() = 0
+                return "Episode"
+            end if
+            return title
+        end if
+        number = Int(episode.episode_number).toStr()
+        if title.len() = 0 or LCase(title) = "episode " + number
+            return "Episode " + number
+        end if
+        return number + ". " + title
+    end function
+
     ' Episode card heading: "S01E02 · Title". fallbackSeason covers season
     ' lists whose episodes omit season_number.
     function episodeCardTitle(episode as object, fallbackSeason = invalid as dynamic) as string
@@ -306,14 +326,14 @@ namespace Prairie.Catalog
     ' Label for the detail screen's rate control.
     function formatUserRating(rating as integer) as string
         if rating < 1 or rating > 5
-            return "☆ Rate"
+            return "Rate"
         end if
-        return "★ Rated " + rating.toStr() + "/5"
+        return "Rated " + rating.toStr() + "/5"
     end function
 
     ' Dialog buttons for picking a rating; index i maps via ratingFromDialogIndex.
     function ratingDialogButtons() as object
-        return ["★★★★★  5", "★★★★  4", "★★★  3", "★★  2", "★  1", "Clear rating"]
+        return ["5 stars", "4 stars", "3 stars", "2 stars", "1 star", "Clear rating"]
     end function
 
     ' Maps a ratingDialogButtons index to 5..1, 0 (clear), or -1 (out of range).

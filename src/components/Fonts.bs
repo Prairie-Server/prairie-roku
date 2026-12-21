@@ -1,0 +1,16 @@
+' Prairie's typefaces, bundled as on Tizen/webOS: Sora for interface text,
+' Fraunces for display titles. Only the regular cuts ship (as there).
+
+function prairieFont(size as integer) as object
+    font = CreateObject("roSGNode", "Font")
+    font.uri = "pkg:/fonts/Sora-Regular.ttf"
+    font.size = size
+    return font
+end function
+
+function prairieDisplayFont(size as integer) as object
+    font = CreateObject("roSGNode", "Font")
+    font.uri = "pkg:/fonts/Fraunces-Regular.ttf"
+    font.size = size
+    return font
+end function

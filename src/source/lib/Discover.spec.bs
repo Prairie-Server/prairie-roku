@@ -24,7 +24,7 @@ namespace tests
         end sub
 
         @describe("cidr and candidates")
-        @it("includes Litefin-style common /24s and priority hosts for Prairie ports")
+        @it("includes saved ranges and priority hosts for Prairie ports")
         sub _()
             parsed = Prairie.Discover.parseCidr("192.168.1.0/24")
             m.assertEqual(parsed.prefix, 24)
@@ -50,9 +50,7 @@ namespace tests
             joined = candidates.join(",")
             m.assertTrue(joined.instr("prairie.local") >= 0)
             m.assertTrue(joined.instr("192.168.2.1") >= 0)
-            m.assertTrue(joined.instr("192.168.0.1") >= 0)
-            m.assertTrue(joined.instr("192.168.1.1") >= 0)
-            m.assertTrue(joined.instr("10.0.0.1") >= 0)
+            ' The common /24s are a fallback only; see "scan networks".
             m.assertTrue(joined.instr(":8080") >= 0)
             ' Priority scan must not hit Jellyfin-shaped public-info paths.
             m.assertTrue(joined.instr("/System/Info") < 0)
@@ -63,6 +61,21 @@ namespace tests
 
             withBadExtra = Prairie.Discover.buildCandidates(["bad-cidr"], false, 1)
             m.assertTrue(withBadExtra.count() > 0)
+        end sub
+
+        @describe("scan networks")
+        @it("sweeps the device's own network, falling back to common ranges")
+        sub _()
+            own = Prairie.Discover.scanCidrsFor(["192.168.50.50"], [])
+            m.assertEqual(own.count(), 1)
+            m.assertEqual(own[0], "192.168.50.0/24")
+            withExtra = Prairie.Discover.scanCidrsFor(["192.168.50.50"], ["10.1.2.0/24"])
+            m.assertEqual(withExtra.count(), 2)
+            m.assertEqual(withExtra[1], "10.1.2.0/24")
+            unknown = Prairie.Discover.scanCidrsFor([], [])
+            m.assertEqual(unknown.count(), Prairie.Discover.commonCidrs().count())
+            loopbackOnly = Prairie.Discover.scanCidrsFor(["127.0.0.1"], [])
+            m.assertEqual(loopbackOnly[0], "192.168.0.0/24")
         end sub
 
         @describe("deep scan")

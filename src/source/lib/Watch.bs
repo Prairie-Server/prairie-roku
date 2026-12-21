@@ -10,26 +10,47 @@ namespace Prairie.Watch
             return invalid
         end if
 
-        if preferredFileId <> invalid and (preferredFileId as integer) > 0
+        ' Ids may be numbers or numeric text ("4994"); compare them as numbers
+        ' (BrightScript throws on comparing a string with a number) and return
+        ' the version's own value.
+        preferred = fileIdValue(preferredFileId)
+        if preferred > 0
             for each version in versions
-                if version.file_id = preferredFileId
-                    return preferredFileId
+                if fileIdValue(version.file_id) = preferred
+                    return version.file_id
                 end if
             end for
         end if
 
-        if watch.user_data <> invalid and watch.user_data.last_file_id <> invalid
-            lastId = watch.user_data.last_file_id as integer
+        if type(watch.user_data) = "roAssociativeArray"
+            lastId = fileIdValue(watch.user_data.last_file_id)
             if lastId > 0
                 for each version in versions
-                    if version.file_id = lastId
-                        return lastId
+                    if fileIdValue(version.file_id) = lastId
+                        return version.file_id
                     end if
                 end for
             end if
         end if
 
         return versions[0].file_id
+    end function
+
+    ' A file id (number or numeric text) as a number; -1 when it is neither.
+    function fileIdValue(value as dynamic) as integer
+        kind = type(value)
+        if kind = "roString" or kind = "String"
+            text = (value as string).trim()
+            number = text.toInt()
+            if text.len() = 0 or number.toStr() <> text
+                return -1
+            end if
+            return number
+        end if
+        if kind = "roInt" or kind = "Integer" or kind = "roInteger" or kind = "LongInteger" or kind = "roLongInteger" or kind = "roFloat" or kind = "Float" or kind = "roDouble" or kind = "Double"
+            return Int(value)
+        end if
+        return -1
     end function
 
     function formatAudioLabel(track as object, index as integer) as string

@@ -202,6 +202,28 @@ sub onSideResponse(event as object)
         applyForYouRows(response)
     else if kind = "calendar"
         applyCalendar(response)
+    else if kind = "playerTrickplay"
+        applyPlayerTrickplayResponse(response)
+    else if kind = "playerSettings"
+        applyPlayerSettings(response)
+    else if kind = "seriesSeasons"
+        applySeriesSeasons(response)
+    else if kind.left(15) = "seriesEpisodes:"
+        applySeriesEpisodes(kind.mid(15), response)
+    else if kind = "playerEpisodeWatch"
+        applyEpisodeWatchResponse(response)
+    else if kind = "detailWatch"
+        applyDetailWatch(response)
+    else if kind = "detailCollectionsCaps"
+        applyDetailCollectionsCaps(response)
+    else if kind.left(11) = "detailFlag:"
+        applyDetailFlag(kind.mid(11), response)
+    else if kind = "detailCollections"
+        applyDetailCollections(response)
+    else if kind = "detailCollectionCreate"
+        applyDetailCollectionCreate(response)
+    else if kind = "detailCollectionItem"
+        applyDetailCollectionItem(response)
     end if
 end sub
 
@@ -332,6 +354,7 @@ end sub
 
 sub onDetailLoaded(detail as object)
     m.screen.trailers = Prairie.Trailers.railEntries(detail)
+    loadDetailExtras(detail)
     startThemeMusicFor(detail)
     m.detailBoxSet = invalid
     if detail.type <> invalid and LCase(detail.type as string) = "movie" and m.session <> invalid

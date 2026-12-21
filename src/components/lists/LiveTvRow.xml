@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!--
+  MarkupGrid item for the Live TV lists, as on Tizen/webOS
+  (screens/live_tv_screen.dart) at 1.5x. A row with 21 px corners, fill
+  bgElevated 72% and a faint border; focused, the focus fill with an ink
+  (85%) 4.5 px border.
+
+  itemContent fields:
+  - rowKind "channel":   the channel badge (144 x 96, white, logo or number),
+                         number (amber), name (ink) and the programme line
+                         (muted): title, number, logoUrl, programLine.
+  - rowKind "guide":     the channel column, then NOW and NEXT blocks:
+                         title, number, logoUrl, nowLine, nextLine.
+  - rowKind "recording": title (Fraunces), when and status (muted):
+                         title, programLine, status.
+-->
+<component name="LiveTvRow" extends="Group">
+    <interface>
+        <field id="itemContent" type="node" onChange="onItemContent" />
+        <field id="width" type="float" onChange="onLayout" />
+        <field id="height" type="float" onChange="onLayout" />
+        <field id="focusPercent" type="float" onChange="onFocusChange" />
+        <field id="gridHasFocus" type="bool" onChange="onFocusChange" />
+    </interface>
+    <script type="text/brightscript" uri="LiveTvRow.bs" />
+    <script type="text/brightscript" uri="pkg:/components/Fonts.bs" />
+    <children>
+        <Poster id="fill" uri="pkg:/images/ui/fill-r21.9.png" />
+        <Poster id="hairline" uri="pkg:/images/ui/hairline-r21.9.png" />
+        <Poster id="edge" uri="pkg:/images/ui/outline-r21.9.png" visible="false" />
+
+        <Group id="badge">
+            <Poster id="badgeFill" uri="pkg:/images/ui/fill-r15.9.png" width="144" height="96" blendColor="0xFFFFFFFF" />
+            <Poster id="logo" translation="[9, 9]" width="126" height="78" loadDisplayMode="scaleToFit" />
+            <Label id="badgeNumber" width="144" height="96" horizAlign="center" vertAlign="center" color="0x141820FF" />
+        </Group>
+        <Label id="numberText" width="90" color="0xE0A84AFF" />
+        <Label id="nameText" color="0xF3EFE6FF" />
+        <Label id="lineText" color="0x9AA3B2FF" />
+        <Label id="statusText" color="0x9AA3B2FF" />
+
+        <Group id="nowBlock">
+            <Label id="nowLabel" text="NOW" height="27" color="0xE0A84AFF" />
+            <Label id="nowText" translation="[0, 33]" wrap="true" maxLines="2" lineSpacing="2" color="0xF3EFE6FF" />
+        </Group>
+        <Group id="nextBlock">
+            <Label id="nextLabel" text="NEXT" height="27" color="0xE0A84AFF" />
+            <Label id="nextText" translation="[0, 33]" wrap="true" maxLines="2" lineSpacing="2" color="0xF3EFE6FF" />
+        </Group>
+    </children>
+</component>

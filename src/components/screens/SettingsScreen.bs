@@ -1,137 +1,300 @@
 import "pkg:/source/lib/Theme.bs"
 
+' Content column: x 438, 1428 wide (1920 less the sidebar and 54 px margins).
+function contentWidth() as integer
+    return 1428
+end function
+
 sub init()
-    colors = Prairie.Theme.colors()
-    m.top.findNode("backdrop").color = colors.bg
-    m.eyebrow = m.top.findNode("eyebrow")
+    m.colors = Prairie.Theme.colors()
+    m.backButton = m.top.findNode("backButton")
     m.title = m.top.findNode("title")
-    m.lede = m.top.findNode("lede")
-    m.methodLabel = m.top.findNode("methodLabel")
-    m.subLabel = m.top.findNode("subLabel")
-    m.autoBg = m.top.findNode("autoBg")
-    m.directBg = m.top.findNode("directBg")
-    m.transcodeBg = m.top.findNode("transcodeBg")
-    m.autoLabel = m.top.findNode("autoLabel")
-    m.directLabel = m.top.findNode("directLabel")
-    m.transcodeLabel = m.top.findNode("transcodeLabel")
+    m.sidebar = m.top.findNode("sidebar")
+    m.content = m.top.findNode("content")
     m.subtitleInput = m.top.findNode("subtitleInput")
-    m.saveBg = m.top.findNode("saveBg")
-    m.saveLabel = m.top.findNode("saveLabel")
-    m.serversBg = m.top.findNode("serversBg")
-    m.savedLabel = m.top.findNode("savedLabel")
-    m.aboutLabel = m.top.findNode("aboutLabel")
-    m.versionKey = m.top.findNode("versionKey")
-    m.versionValue = m.top.findNode("versionValue")
-    m.updateKey = m.top.findNode("updateKey")
-    m.updateValue = m.top.findNode("updateValue")
-    m.latestKey = m.top.findNode("latestKey")
-    m.latestValue = m.top.findNode("latestValue")
-    m.changelogBg = m.top.findNode("changelogBg")
-    m.changelogLabel = m.top.findNode("changelogLabel")
-    m.changelogHint = m.top.findNode("changelogHint")
-    m.profileSelectionLabel = m.top.findNode("profileSelectionLabel")
-    m.profileAutoBg = m.top.findNode("profileAutoBg")
-    m.profileAutoLabel = m.top.findNode("profileAutoLabel")
-    m.profileEveryBg = m.top.findNode("profileEveryBg")
-    m.profileEveryLabel = m.top.findNode("profileEveryLabel")
-    m.profileSelectionHint = m.top.findNode("profileSelectionHint")
 
-    m.colors = colors
-    m.eyebrow.color = colors.amber
-    m.title.color = colors.ink
-    m.lede.color = colors.muted
-    m.methodLabel.color = colors.amber
-    m.subLabel.color = colors.amber
-    m.saveBg.color = colors.amber
-    m.saveLabel.color = colors.bg
-    m.serversBg.color = colors.bgSoft
-    m.savedLabel.color = colors.muted
-    m.aboutLabel.color = colors.amber
-    m.versionKey.color = colors.muted
-    m.versionValue.color = colors.ink
-    m.updateKey.color = colors.muted
-    m.updateValue.color = colors.ink
-    m.latestKey.color = colors.muted
-    m.latestValue.color = colors.ink
-    m.changelogBg.color = colors.bgSoft
-    m.changelogLabel.color = colors.ink
-    m.changelogHint.color = colors.muted
-    m.profileSelectionLabel.color = colors.amber
-    m.profileSelectionHint.color = colors.muted
+    m.title.font = prairieDisplayFont(33)
+    m.title.translation = [54 + m.backButton.width + 24, 36]
 
-    m.top.observeField("forceDirectPlay", "refreshMethodChrome")
-    m.top.observeField("forceTranscode", "refreshMethodChrome")
+    m.sectionLabels = ["Servers", "Playback", "Subtitles", "About"]
+    m.sectionIndex = 0
+    m.chips = []
+    m.panels = []
+    m.panelRows = []
+    m.rowsById = {}
+    buildSidebar()
+    buildPanels()
+
+    m.top.observeField("forceDirectPlay", "refreshValues")
+    m.top.observeField("forceTranscode", "refreshValues")
     m.top.observeField("preferredSubtitleLanguage", "onPreferredLang")
-    m.top.observeField("appVersion", "onAboutFields")
-    m.top.observeField("updateLabel", "onAboutFields")
-    m.top.observeField("latestVersionLabel", "onAboutFields")
-    m.top.observeField("changelogUrl", "onAboutFields")
-    m.top.observeField("profileSelection", "refreshProfileSelection")
-    m.top.observeField("profileSelectionDescription", "refreshProfileSelection")
-    refreshMethodChrome()
-    refreshProfileSelection()
-    onAboutFields()
+    m.top.observeField("appVersion", "refreshValues")
+    m.top.observeField("updateLabel", "refreshValues")
+    m.top.observeField("latestVersionLabel", "refreshValues")
+    m.top.observeField("changelogUrl", "refreshValues")
+    m.top.observeField("profileSelection", "refreshValues")
+    m.top.observeField("profileSelectionDescription", "refreshValues")
+    ' The keyboard hands focus back to its (hidden) field: pass it on to the row.
+    m.subtitleInput.observeField("focusedChild", "onSubtitleInputFocus")
+    onPreferredLang()
+    showSection(0)
 end sub
 
-' Automatic opens the last profile picked on this Roku; Every Time shows
-' Who's Watching at each start. MainScene saves the choice right away.
-sub refreshProfileSelection()
-    automatic = m.top.profileSelection <> "askEveryLaunch"
-    paintOption(m.profileAutoBg, m.profileAutoLabel, automatic)
-    paintOption(m.profileEveryBg, m.profileEveryLabel, not automatic)
-    m.profileSelectionHint.text = m.top.profileSelectionDescription
+' ------------------------------------------------------------ building ----
+
+sub buildSidebar()
+    y = 24
+    for i = 0 to m.sectionLabels.count() - 1
+        chip = m.sidebar.createChild("PrairieChip")
+        chip.look = "section"
+        chip.fixedWidth = 330
+        chip.text = m.sectionLabels[i]
+        chip.translation = [0, y]
+        y = y + chip.height + 9
+        m.chips.push(chip)
+    end for
 end sub
+
+sub buildPanels()
+    addPanel("Servers", "Switch servers or scan the LAN for new ones.", [
+        { id: "servers", label: "Servers / Scan LAN", hint: "Disconnect and discover Prairie servers on your network.", actionable: true },
+        { id: "profileSelection", label: "Profile Selection", hint: "", actionable: true }
+    ])
+    addPanel("Playback", "Only one of Force direct play / Force transcode should be on at a time.", [
+        { id: "forceDirect", label: "Force direct play", hint: "Ask Prairie for Direct Play only (clears Force transcode).", actionable: true },
+        { id: "forceTranscode", label: "Force transcode", hint: "Ask Prairie to transcode (clears Force direct play).", actionable: true },
+        { id: "playMethod", label: "Play method", hint: "", actionable: false }
+    ])
+    addPanel("Subtitles", "Applied once subtitles are turned on for a title.", [
+        { id: "subtitleLanguage", label: "Preferred language", hint: "A three-letter language code such as eng; leave it blank for none.", actionable: true }
+    ])
+    addPanel("About", "", [
+        { id: "version", label: "Version", hint: "", actionable: false },
+        { id: "updateStatus", label: "Update status", hint: "", actionable: false },
+        { id: "latestVersion", label: "Latest version", hint: "", actionable: false },
+        { id: "changelog", label: "Changelog", hint: "", actionable: true }
+    ])
+end sub
+
+' A section: its title (Fraunces 33), help text (Sora 20 muted), then rows
+' 12 px apart. Rows are laid out again when their text changes height.
+sub addPanel(title as string, help as string, specs as object)
+    panel = m.content.createChild("Group")
+    panel.visible = false
+    heading = panel.createChild("Label")
+    heading.font = prairieDisplayFont(33)
+    heading.color = m.colors.ink
+    heading.text = title
+    heading.translation = [0, 18]
+    helpLabel = panel.createChild("Label")
+    helpLabel.font = prairieFont(20)
+    helpLabel.color = m.colors.muted
+    helpLabel.width = contentWidth()
+    helpLabel.wrap = true
+    helpLabel.text = help
+    helpLabel.translation = [0, 78]
+    helpLabel.visible = help.len() > 0
+    rows = []
+    for each spec in specs
+        row = panel.createChild("SettingsRow")
+        row.id = spec.id
+        row.rowWidth = contentWidth()
+        row.label = spec.label
+        row.hint = spec.hint
+        row.actionable = spec.actionable
+        row.observeField("height", "layoutPanels")
+        rows.push(row)
+        m.rowsById[spec.id] = row
+    end for
+    m.panels.push(panel)
+    m.panelRows.push(rows)
+    layoutPanel(m.panels.count() - 1)
+end sub
+
+sub layoutPanels()
+    for i = 0 to m.panels.count() - 1
+        layoutPanel(i)
+    end for
+end sub
+
+sub layoutPanel(index as integer)
+    panel = m.panels[index]
+    helpLabel = panel.getChild(1)
+    y = 78
+    if helpLabel.visible
+        y = 78 + helpLabel.boundingRect().height + 24
+    end if
+    for each row in m.panelRows[index]
+        row.translation = [0, y]
+        y = y + row.height + 12
+    end for
+end sub
+
+' ------------------------------------------------------------- values ----
 
 sub onPreferredLang()
     m.subtitleInput.text = m.top.preferredSubtitleLanguage
+    refreshValues()
 end sub
 
-sub onAboutFields()
-    m.versionValue.text = m.top.appVersion
-    m.updateValue.text = m.top.updateLabel
-    latest = m.top.latestVersionLabel
-    if latest.len() = 0
-        m.latestValue.text = "—"
-    else
-        m.latestValue.text = latest
-    end if
-    url = m.top.changelogUrl
-    if url.len() = 0
-        m.changelogHint.text = ""
-    else
-        m.changelogHint.text = "OK shows release URL (no browser on Roku)"
-    end if
-end sub
-
-sub paintOption(bg as object, label as object, active as boolean)
-    if active
-        bg.color = m.colors.amber
-        label.color = m.colors.bg
-    else
-        bg.color = m.colors.bgSoft
-        label.color = m.colors.ink
-    end if
-end sub
-
-sub refreshMethodChrome()
+sub refreshValues()
     direct = m.top.forceDirectPlay
     transcode = m.top.forceTranscode
-    paintOption(m.autoBg, m.autoLabel, not direct and not transcode)
-    paintOption(m.directBg, m.directLabel, direct)
-    paintOption(m.transcodeBg, m.transcodeLabel, transcode)
+    setToggle("forceDirect", direct)
+    setToggle("forceTranscode", transcode)
+    method = "Automatic"
+    if direct
+        method = "Direct Play"
+    else if transcode
+        method = "Transcode"
+    end if
+    m.rowsById.playMethod.value = method
+
+    profileRow = m.rowsById.profileSelection
+    if m.top.profileSelection = "askEveryLaunch"
+        profileRow.value = "Every Time"
+    else
+        profileRow.value = "Automatic"
+    end if
+    profileRow.hint = m.top.profileSelectionDescription
+
+    m.rowsById.subtitleLanguage.value = languageLabel(m.subtitleInput.text)
+    m.rowsById.servers.value = "Open"
+
+    m.rowsById.version.value = blankDash(m.top.appVersion)
+    m.rowsById.updateStatus.value = blankDash(m.top.updateLabel)
+    m.rowsById.latestVersion.value = blankDash(m.top.latestVersionLabel)
+    changelog = m.rowsById.changelog
+    if m.top.changelogUrl.len() > 0
+        changelog.value = "Show link"
+        changelog.hint = "Shows the release link (Roku has no web browser)."
+    else
+        changelog.value = ""
+        changelog.hint = "Available once the update check finishes."
+    end if
+end sub
+
+sub setToggle(rowId as string, isOn as boolean)
+    row = m.rowsById[rowId]
+    row.isOn = isOn
+    if isOn
+        row.value = "On"
+    else
+        row.value = "Off"
+    end if
+end sub
+
+function blankDash(value as string) as string
+    if value.len() = 0
+        return "—"
+    end if
+    return value
+end function
+
+' The language's name for the codes Tizen/webOS lists (settings_screen.dart).
+function languageLabel(code as string) as string
+    trimmed = LCase(code.trim())
+    if trimmed.len() = 0
+        return "Off / none"
+    end if
+    names = {
+        eng: "English", spa: "Spanish", fra: "French", deu: "German", ita: "Italian",
+        por: "Portuguese", jpn: "Japanese", kor: "Korean", chi: "Chinese", nld: "Dutch",
+        pol: "Polish", rus: "Russian", swe: "Swedish", nor: "Norwegian", dan: "Danish",
+        fin: "Finnish", ara: "Arabic", hin: "Hindi"
+    }
+    if names.doesExist(trimmed)
+        return names[trimmed]
+    end if
+    return trimmed
+end function
+
+' ------------------------------------------------------------- focus ----
+
+sub showSection(index as integer)
+    m.sectionIndex = index
+    for i = 0 to m.panels.count() - 1
+        m.panels[i].visible = i = index
+        m.chips[i].active = i = index
+    end for
 end sub
 
 sub focusDefault()
-    m.autoBg.setFocus(true)
+    m.chips[m.sectionIndex].setFocus(true)
 end sub
 
+function sidebarFocused() as boolean
+    for each chip in m.chips
+        if chip.hasFocus()
+            return true
+        end if
+    end for
+    return false
+end function
+
+function focusedRowIndex() as integer
+    rows = m.panelRows[m.sectionIndex]
+    for i = 0 to rows.count() - 1
+        if rows[i].hasFocus()
+            return i
+        end if
+    end for
+    return -1
+end function
+
+sub focusRow(index as integer)
+    rows = m.panelRows[m.sectionIndex]
+    if index < 0 or index >= rows.count()
+        return
+    end if
+    rows[index].setFocus(true)
+end sub
+
+sub onSubtitleInputFocus()
+    if m.subtitleInput.hasFocus()
+        m.rowsById.subtitleLanguage.setFocus(true)
+    end if
+end sub
+
+' ------------------------------------------------------------ actions ----
+
+' Settings apply at once, as on Tizen/webOS.
 sub saveSettings()
     m.top.saveRequested = {
         forceDirectPlay: m.top.forceDirectPlay,
         forceTranscode: m.top.forceTranscode,
         preferredSubtitleLanguage: m.subtitleInput.text.trim()
     }
-    m.savedLabel.text = "Saved"
+end sub
+
+sub activateRow(rowId as string)
+    if rowId = "servers"
+        m.top.switchServerRequested = true
+    else if rowId = "profileSelection"
+        if m.top.profileSelection = "askEveryLaunch"
+            m.top.profileSelectionChosen = "automatic"
+        else
+            m.top.profileSelectionChosen = "askEveryLaunch"
+        end if
+    else if rowId = "forceDirect"
+        turnOn = not m.top.forceDirectPlay
+        m.top.forceDirectPlay = turnOn
+        if turnOn
+            m.top.forceTranscode = false
+        end if
+        saveSettings()
+    else if rowId = "forceTranscode"
+        turnOn = not m.top.forceTranscode
+        m.top.forceTranscode = turnOn
+        if turnOn
+            m.top.forceDirectPlay = false
+        end if
+        saveSettings()
+    else if rowId = "subtitleLanguage"
+        openKeyboard(m.subtitleInput, "Subtitle language")
+    else if rowId = "changelog"
+        showChangelogUrl()
+    end if
 end sub
 
 function tryCopyToClipboard(text as string) as boolean
@@ -170,100 +333,70 @@ sub onChangelogDialogButton()
     end if
 end sub
 
+' A typed subtitle language is saved at once.
+sub keyboardEntered(field as object)
+    if field.isSameNode(m.subtitleInput)
+        saveSettings()
+        refreshValues()
+    end if
+end sub
+
+function isNavKey(key as string) as boolean
+    return key = "OK" or key = "play" or key = "up" or key = "down" or key = "left" or key = "right"
+end function
+
 function onKeyEvent(key as string, press as boolean) as boolean
     if not press
         return false
     end if
+    inSidebar = sidebarFocused()
+    rowIndex = focusedRowIndex()
     if key = "back"
-        m.top.backRequested = true
+        if rowIndex >= 0
+            focusDefault()
+        else
+            m.top.backRequested = true
+        end if
         return true
     end if
-    if key = "OK" or key = "play"
-        if m.autoBg.isInFocusChain()
-            m.top.forceDirectPlay = false
-            m.top.forceTranscode = false
-            return true
-        else if m.directBg.isInFocusChain()
-            m.top.forceDirectPlay = true
-            m.top.forceTranscode = false
-            return true
-        else if m.transcodeBg.isInFocusChain()
-            m.top.forceDirectPlay = false
-            m.top.forceTranscode = true
-            return true
-        else if m.saveBg.isInFocusChain()
-            saveSettings()
-            return true
-        else if m.serversBg.isInFocusChain()
-            m.top.switchServerRequested = true
-            return true
-        else if m.changelogBg.isInFocusChain()
-            showChangelogUrl()
-            return true
-        else if m.profileAutoBg.isInFocusChain()
-            m.top.profileSelectionChosen = "automatic"
-            return true
-        else if m.profileEveryBg.isInFocusChain()
-            m.top.profileSelectionChosen = "askEveryLaunch"
-            return true
-        end if
+    if not isNavKey(key)
+        return false
     end if
-    if key = "right"
-        if m.autoBg.isInFocusChain()
-            m.directBg.setFocus(true)
-            return true
-        else if m.directBg.isInFocusChain()
-            m.transcodeBg.setFocus(true)
-            return true
-        else if m.transcodeBg.isInFocusChain()
-            m.profileAutoBg.setFocus(true)
-            return true
-        else if m.profileAutoBg.isInFocusChain()
-            m.profileEveryBg.setFocus(true)
-            return true
-        else if m.saveBg.isInFocusChain()
-            m.serversBg.setFocus(true)
-            return true
+    if m.backButton.hasFocus()
+        if key = "OK" or key = "play"
+            m.top.backRequested = true
+        else if key = "down"
+            focusDefault()
         end if
-    else if key = "left"
-        if m.profileEveryBg.isInFocusChain()
-            m.profileAutoBg.setFocus(true)
-            return true
-        else if m.profileAutoBg.isInFocusChain()
-            m.transcodeBg.setFocus(true)
-            return true
-        else if m.transcodeBg.isInFocusChain()
-            m.directBg.setFocus(true)
-            return true
-        else if m.directBg.isInFocusChain()
-            m.autoBg.setFocus(true)
-            return true
-        else if m.serversBg.isInFocusChain()
-            m.saveBg.setFocus(true)
-            return true
+        return true
+    end if
+    if inSidebar
+        if key = "OK" or key = "play" or key = "right"
+            focusRow(0)
+        else if key = "up"
+            if m.sectionIndex = 0
+                m.backButton.setFocus(true)
+            else
+                showSection(m.sectionIndex - 1)
+                focusDefault()
+            end if
+        else if key = "down" and m.sectionIndex < m.chips.count() - 1
+            showSection(m.sectionIndex + 1)
+            focusDefault()
         end if
-    else if key = "down"
-        if m.autoBg.isInFocusChain() or m.directBg.isInFocusChain() or m.transcodeBg.isInFocusChain() or m.profileAutoBg.isInFocusChain() or m.profileEveryBg.isInFocusChain()
-            m.subtitleInput.setFocus(true)
-            return true
-        else if m.subtitleInput.isInFocusChain()
-            m.saveBg.setFocus(true)
-            return true
-        else if m.saveBg.isInFocusChain() or m.serversBg.isInFocusChain()
-            m.changelogBg.setFocus(true)
-            return true
+        return true
+    end if
+    if rowIndex >= 0
+        if key = "OK" or key = "play"
+            activateRow(m.panelRows[m.sectionIndex][rowIndex].id)
+        else if key = "up"
+            focusRow(rowIndex - 1)
+        else if key = "down"
+            focusRow(rowIndex + 1)
+        else if key = "left"
+            focusDefault()
         end if
-    else if key = "up"
-        if m.changelogBg.isInFocusChain()
-            m.saveBg.setFocus(true)
-            return true
-        else if m.saveBg.isInFocusChain() or m.serversBg.isInFocusChain()
-            m.subtitleInput.setFocus(true)
-            return true
-        else if m.subtitleInput.isInFocusChain()
-            m.autoBg.setFocus(true)
-            return true
-        end if
+        return true
     end if
     return false
 end function
