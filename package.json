@@ -23,7 +23,7 @@
     "brighterscript": "1.0.0-alpha.59",
     "brs-node": "2.7.3",
     "prettier": "3.10.3",
-    "rimraf": "6.1.5",
+    "rimraf": "6.1.6",
     "roku-deploy": "3.18.5",
     "rooibos-roku": "6.0.0-alpha.59"
   },
