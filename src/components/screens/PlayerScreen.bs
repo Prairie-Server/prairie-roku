@@ -1180,13 +1180,24 @@ sub placeCaption(id as string, text as string, y as integer, share as float)
         return
     end if
     label = block.getChild(1)
+    ' As wide as the longest line, up to 1500. Only a wrapping label starts a
+    ' new line at a line break; any other draws a single line.
     label.wrap = false
     label.width = 0
-    label.text = text
-    if label.boundingRect().width > 1500
-        label.width = 1500
-        label.wrap = true
+    widest = 0
+    for each line in text.split(Chr(10))
+        label.text = line
+        lineWidth = label.boundingRect().width
+        if lineWidth > widest
+            widest = lineWidth
+        end if
+    end for
+    if widest > 1500
+        widest = 1500
     end if
+    label.width = Int(widest) + 4
+    label.wrap = true
+    label.text = text
     bounds = label.boundingRect()
     back = block.getChild(0)
     back.width = bounds.width + 36
