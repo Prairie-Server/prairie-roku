@@ -208,15 +208,17 @@ sub onRows()
                 explore.title = m.top.exploreLabel
                 explore.addFields({ cardKind: "explore", contentId: "", isExploreAll: true, rowId: source.id as string, rowTitle: title })
             end if
-            ' Brand tiles: 280 x 158 (brand_card.dart) at 1.5x.
+            ' Brand tiles: 280 x 158 (brand_card.dart) at 1.5x, in cells with
+            ' 12 px either side (RowCard) that stand in for the gap.
             if brand
-                itemSizes.push([420, 237])
+                itemSizes.push([444, 237])
                 heights.push(261)
+                spacings.push([0, 0])
             else
                 itemSizes.push([210, 438])
                 heights.push(462)
+                spacings.push([24, 0])
             end if
-            spacings.push([24, 0])
         end for
     end if
     if itemSizes.count() > 0

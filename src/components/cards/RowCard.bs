@@ -5,6 +5,12 @@ function rowCardShadowPad() as integer
     return 64
 end function
 
+' Room inside the cell for the focused card's growth and outline: HomeCard
+' draws its card this far in, and brand cells are this much wider each side.
+function cardInset() as integer
+    return 12
+end function
+
 ' Label badge geometry (_LabelBadge x 1.5): 30 tall, 9 px side padding.
 function badgeHeight() as integer
     return 30
@@ -100,9 +106,12 @@ sub onLayout()
     end if
     m.card.width = width
     m.card.height = height
-    center = [width / 2, height / 2]
-    m.badgeLift.scaleRotateCenter = center
-    m.brand.scaleRotateCenter = center
+    inset = cardInset()
+    m.badgeLift.translation = [inset, inset]
+    m.badgeLift.scaleRotateCenter = [width / 2, height / 2]
+    m.brand.translation = [inset, inset]
+    width = width - inset * 2
+    m.brand.scaleRotateCenter = [width / 2, height / 2]
 
     pad = rowCardShadowPad()
     m.brandShadow.translation = [-pad, -pad + 18]
