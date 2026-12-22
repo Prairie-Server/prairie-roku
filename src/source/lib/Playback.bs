@@ -394,6 +394,7 @@ namespace Prairie.Playback
             duration_seconds: duration,
             effective_height: effectiveHeight,
             timeline: Prairie.Timeline.fromPlan(plan.timeline),
+            subtitles: subtitleInventory(plan),
             supports_seek_reanchor: listsFeature(data.server_features, "seek_reanchor_v1") or listsFeature(plan.server_features, "seek_reanchor_v1"),
             delivery: delivery,
             playback_info: {
@@ -410,6 +411,14 @@ namespace Prairie.Playback
             plan_attempt_key: plan.plan_attempt_key,
             attempted_plan_keys: [plan.plan_attempt_key]
         }
+    end function
+
+    ' Every subtitle track of the file, as the server lists them.
+    function subtitleInventory(plan as object) as object
+        if type(plan.subtitle) = "roAssociativeArray" and type(plan.subtitle.inventory) = "roArray"
+            return plan.subtitle.inventory
+        end if
+        return []
     end function
 
     function listsFeature(features as dynamic, name as string) as boolean

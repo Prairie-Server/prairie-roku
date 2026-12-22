@@ -282,6 +282,7 @@ namespace tests
                     plan_attempt_key: "v3:plan-12345678",
                     delivery: "server_remux_progressive",
                     stream: { url: "/api/v2/playback/stream/s1", protocol: "http_progressive" },
+                    subtitle: { mode: "off", inventory: [{ track_id: "t1" }] },
                     timeline: { player_start_seconds: 10, stream_origin_seconds: 2, can_seek_anywhere: false },
                     selected_tracks: { audio: { id: "a1", index: 2 } },
                     effective_recipe: { video_codec: "hevc", audio_codec: "aac" },
@@ -293,6 +294,7 @@ namespace tests
             m.assertEqual(playback.play_method, "remux")
             m.assertEqual(playback.stream_url, "/api/v2/playback/stream/s1")
             m.assertEqual(playback.position, 12)
+            m.assertEqual(playback.subtitles[0].track_id, "t1")
             m.assertEqual(playback.audio_track_index, 2)
             m.assertTrue(playback.is_protocol_v3)
             m.assertEqual(playback.plan_id, "plan-12345678")
@@ -337,6 +339,7 @@ namespace tests
                 }
             })
             m.assertEqual(updated.plan_id, "plan-87654321")
+            m.assertEqual(updated.subtitles.count(), 0)
             m.assertEqual(updated.effective_height, 720)
             m.assertEqual(updated.play_method, "transcode")
             m.assertEqual(updated.attempted_plan_keys.count(), 2)

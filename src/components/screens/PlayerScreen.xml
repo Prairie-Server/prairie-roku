@@ -50,7 +50,9 @@
         <field id="audioTracks" type="array" />
         <field id="audioTrackIndex" type="int" value="0" />
         <field id="audioTrackRequested" type="int" value="-1" alwaysNotify="true" />
-        <!-- Subtitles (the Video node's in-stream text tracks): the language to turn on ("" = off); the player writes the viewer's pick back. -->
+        <!-- Subtitles the player reads and draws itself: Prairie.Captions rows { id, url, language, label, forced }. Set before streamUrl; without any, the Video node's in-stream text tracks are used. -->
+        <field id="textSubtitles" type="array" />
+        <!-- The subtitle language to turn on ("" = off); the player writes the viewer's pick back. -->
         <field id="subtitleLanguage" type="string" value="" />
         <!-- Episodes: neighbours of the playing episode; episodeRequested is "previous", "next" (resume) or "upnext" (from 0:00). -->
         <field id="hasPrevious" type="boolean" value="false" />
@@ -125,6 +127,22 @@
                 <PrairieButton id="qualityButton" icon="quality" />
                 <PrairieButton id="sleepButton" icon="sleep" />
                 <PrairieButton id="statsButton" icon="stats" />
+            </Group>
+        </Group>
+
+        <!-- Subtitles drawn by the player; placed by paintCaption(). -->
+        <Group id="captions" visible="false">
+            <Group id="captionTop">
+                <Rectangle />
+                <Label horizAlign="center" />
+            </Group>
+            <Group id="captionMiddle">
+                <Rectangle />
+                <Label horizAlign="center" />
+            </Group>
+            <Group id="captionBottom">
+                <Rectangle />
+                <Label horizAlign="center" />
             </Group>
         </Group>
 
@@ -227,5 +245,6 @@
         <Timer id="upNextTimer" repeat="true" duration="1" />
         <Timer id="sleepTimer" repeat="true" duration="1" />
         <Timer id="noticeTimer" repeat="false" duration="4" />
+        <Timer id="captionTimer" repeat="true" duration="0.1" />
     </children>
 </component>

@@ -1,0 +1,31 @@
+import "pkg:/source/lib/Captions.bs"
+
+sub init()
+    m.top.functionName = "runTask"
+end sub
+
+sub runTask()
+    trackId = m.top.trackId
+    transfer = CreateObject("roUrlTransfer")
+    port = CreateObject("roMessagePort")
+    transfer.setMessagePort(port)
+    transfer.setUrl(m.top.url)
+    transfer.setCertificatesFile("common:/certs/ca-bundle.crt")
+    transfer.initClientCertificates()
+    transfer.enableEncodings(true)
+    status = 0
+    cues = []
+    if transfer.asyncGetToString()
+        ' The server may read a whole file for its subtitles first.
+        msg = wait(120000, port)
+        if type(msg) = "roUrlEvent"
+            status = msg.getResponseCode()
+            if status = 200
+                cues = Prairie.Captions.parseVtt(msg.getString())
+            end if
+        else
+            transfer.asyncCancel()
+        end if
+    end if
+    m.top.result = { ok: status = 200, trackId: trackId, status: status, cues: cues }
+end sub

@@ -8,6 +8,7 @@ import "pkg:/source/lib/BufferingQuality.bs"
 import "pkg:/source/lib/UpNext.bs"
 import "pkg:/source/lib/SleepTimer.bs"
 import "pkg:/source/lib/Tracks.bs"
+import "pkg:/source/lib/Captions.bs"
 
 ' Focus zones (player_screen.dart): "back" (the Back pill), "seek" (the seek
 ' bar), "row" (the control row), "overlay" (the skip pill or the Up Next
@@ -40,6 +41,8 @@ sub init()
     m.upNextTimer = m.top.findNode("upNextTimer")
     m.sleepTimer = m.top.findNode("sleepTimer")
     m.noticeTimer = m.top.findNode("noticeTimer")
+    m.captionTimer = m.top.findNode("captionTimer")
+    m.captions = m.top.findNode("captions")
 
     m.seekPreviewGroup = m.top.findNode("seekPreviewGroup")
     m.seekTileClip = m.top.findNode("seekTileClip")
@@ -147,6 +150,12 @@ sub init()
     m.switching = false
     m.subtitleTracks = []
     m.subtitleTrackName = ""
+    m.captionTracks = []
+    m.captionTrack = invalid
+    m.captionTask = invalid
+    m.cues = invalid
+    m.captionShown = ""
+    m.positionMs = 0
     m.reanchoring = false
     m.seekPreviewShownMs = 0
 
@@ -175,6 +184,8 @@ sub init()
     m.video.observeField("duration", "onDuration")
     m.video.observeField("state", "onVideoState")
     m.video.observeField("availableSubtitleTracks", "onSubtitleTracks")
+    m.top.observeField("textSubtitles", "onTextSubtitles")
+    m.captionTimer.observeField("fire", "paintCaption")
     m.progressTimer.observeField("fire", "onProgressFire")
     m.seekPreviewTimer.observeField("fire", "onSeekPreviewHide")
     m.statsTimer.observeField("fire", "refreshStats")
@@ -189,6 +200,7 @@ sub init()
     m.sleepTimer.observeField("fire", "onSleepTick")
     m.noticeTimer.observeField("fire", "onNoticeHide")
 
+    styleCaptions()
     refreshControlRow()
 end sub
 
@@ -341,9 +353,9 @@ sub refreshControlRow()
     m.prevButton.visible = m.top.hasPrevious
     m.nextButton.visible = m.top.hasNext
     m.audioButton.visible = tracks <> invalid and tracks.count() > 1
-    m.subtitlesButton.visible = m.subtitleTracks.count() > 0
+    m.subtitlesButton.visible = m.captionTracks.count() > 0 or m.subtitleTracks.count() > 0
     m.qualityButton.visible = options <> invalid and options.count() > 0
-    m.subtitlesButton.selected = m.subtitleTrackName.len() > 0
+    m.subtitlesButton.selected = m.captionTrack <> invalid or m.subtitleTrackName.len() > 0
     m.qualityButton.selected = LCase(m.top.activeQualityId) <> "original"
     m.sleepButton.selected = sleepSecondsLeft() > 0
     m.statsButton.selected = m.showStats
@@ -998,9 +1010,192 @@ sub onNoticeHide()
     m.noticePill.visible = false
 end sub
 
-' ---- Subtitles (the Video node's in-stream text tracks) --------------------
+' ---- Subtitles -------------------------------------------------------------
+' The player reads the server's text file for a track and draws it itself
+' (see Prairie.Captions). The Video node's own in-stream tracks stand in while
+' that loads or if it fails, and are all there is for live TV.
 
-' Each new stream reports its tracks: put the current choice back on.
+' The tracks of the stream about to play: put the current choice back on.
+sub onTextSubtitles()
+    rows = m.top.textSubtitles
+    if rows = invalid
+        rows = []
+    end if
+    m.captionTracks = rows
+    id = ""
+    if m.captionTrack <> invalid
+        id = m.captionTrack.id
+    end if
+    index = Prairie.Captions.matchTrack(rows, id, m.top.subtitleLanguage)
+    if index >= 0
+        showCaptionTrack(index, false)
+    else
+        captionsOff()
+    end if
+    refreshControlRow()
+end sub
+
+sub showCaptionTrack(index as integer, remember as boolean)
+    if index < 0 or index >= m.captionTracks.count()
+        return
+    end if
+    row = m.captionTracks[index]
+    same = m.captionTrack <> invalid and m.captionTrack.id = row.id
+    m.captionTrack = row
+    if remember and row.language.len() > 0
+        ' Carried to the next episode by language.
+        m.top.subtitleLanguage = row.language
+    end if
+    ' A new stream of the same file: the text already here still fits.
+    if not same or m.cues = invalid
+        loadCaptions(row)
+    end if
+    refreshControlRow()
+end sub
+
+sub loadCaptions(row as object)
+    stopCaptions()
+    task = CreateObject("roSGNode", "CaptionTask")
+    task.trackId = row.id
+    task.url = row.url
+    task.observeField("result", "onCaptionsLoaded")
+    m.captionTask = task
+    task.control = "RUN"
+    showStandIn(false)
+end sub
+
+sub onCaptionsLoaded(event as object)
+    result = event.getData()
+    if m.captionTrack = invalid or result = invalid or result.trackId <> m.captionTrack.id
+        return
+    end if
+    m.captionTask = invalid
+    print "[player] subtitles status "; result.status; " cues "; result.cues.count()
+    if result.ok <> true or result.cues.count() = 0
+        if not showStandIn(true)
+            captionsOff()
+            showNotice("Couldn't load these subtitles")
+        end if
+        refreshControlRow()
+        return
+    end if
+    m.cues = result.cues
+    nativeSubtitlesOff()
+    m.captions.visible = true
+    m.captionTimer.control = "start"
+    paintCaption()
+end sub
+
+' Shows the Video node's own track for the picked one. Unless anyInLanguage,
+' only when the language leaves no doubt which it is.
+function showStandIn(anyInLanguage as boolean) as boolean
+    language = m.captionTrack.language
+    index = -1
+    if anyInLanguage or Prairie.Captions.isOnlyOne(m.captionTracks, language)
+        index = Prairie.Tracks.matchSubtitleTrack(m.subtitleTracks, language)
+    end if
+    if index < 0
+        nativeSubtitlesOff()
+        return false
+    end if
+    showSubtitleTrack(index, false)
+    return true
+end function
+
+' Drops the loaded text and any load under way.
+sub stopCaptions()
+    if m.captionTask <> invalid
+        m.captionTask.unobserveField("result")
+        m.captionTask.control = "STOP"
+        m.captionTask = invalid
+    end if
+    m.cues = invalid
+    m.captionTimer.control = "stop"
+    m.captions.visible = false
+    m.captionShown = ""
+end sub
+
+sub captionsOff()
+    stopCaptions()
+    m.captionTrack = invalid
+    nativeSubtitlesOff()
+end sub
+
+sub styleCaptions()
+    device = CreateObject("roDeviceInfo")
+    look = Prairie.Captions.style({
+        size: device.GetCaptionsOption("Text/Size"),
+        color: device.GetCaptionsOption("Text/Color"),
+        opacity: device.GetCaptionsOption("Text/Opacity"),
+        backgroundColor: device.GetCaptionsOption("Background/Color"),
+        backgroundOpacity: device.GetCaptionsOption("Background/Opacity")
+    })
+    ' The system's typeface covers far more scripts than the app's own.
+    font = CreateObject("roSGNode", "Font")
+    font.uri = "font:SystemFontFile"
+    font.size = look.size
+    for i = 0 to m.captions.getChildCount() - 1
+        block = m.captions.getChild(i)
+        block.getChild(0).color = look.background
+        block.getChild(1).color = look.color
+        block.getChild(1).font = font
+    end for
+end sub
+
+' Ten times a second: the Video node reports its position only twice.
+sub paintCaption()
+    if m.cues = invalid
+        return
+    end if
+    seconds = m.top.positionSeconds
+    if m.video.state = "playing"
+        since = (nowMs() - m.positionMs) / 1000
+        if since > 0 and since < 1
+            seconds = seconds + since
+        end if
+    end if
+    shown = Prairie.Captions.shownAt(m.cues, seconds)
+    ' Clear of the overlay while it shows.
+    key = shown.top + "|" + shown.middle + "|" + shown.bottom + "|" + controlsShown().toStr()
+    if key = m.captionShown
+        return
+    end if
+    m.captionShown = key
+    topEdge = 60
+    bottomEdge = 1000
+    if controlsShown()
+        topEdge = 180
+        bottomEdge = 790
+    end if
+    placeCaption("captionTop", shown.top, topEdge, 0.0)
+    placeCaption("captionMiddle", shown.middle, 540, 0.5)
+    placeCaption("captionBottom", shown.bottom, bottomEdge, 1.0)
+end sub
+
+' y is where the block's top (share 0), middle (0.5) or bottom (1) goes.
+sub placeCaption(id as string, text as string, y as integer, share as float)
+    block = m.captions.findNode(id)
+    block.visible = text.len() > 0
+    if not block.visible
+        return
+    end if
+    label = block.getChild(1)
+    label.wrap = false
+    label.width = 0
+    label.text = text
+    if label.boundingRect().width > 1500
+        label.width = 1500
+        label.wrap = true
+    end if
+    bounds = label.boundingRect()
+    back = block.getChild(0)
+    back.width = bounds.width + 36
+    back.height = bounds.height + 16
+    label.translation = [18, 8]
+    block.translation = [Int((1920 - back.width) / 2), Int(y - back.height * share)]
+end sub
+
+' Each new stream reports its own tracks.
 sub onSubtitleTracks()
     tracks = m.video.availableSubtitleTracks
     if tracks = invalid
@@ -1008,6 +1203,16 @@ sub onSubtitleTracks()
     end if
     m.subtitleTracks = tracks
     print "[player] audio format "; m.video.audioFormat; " subtitle tracks "; tracks.count()
+    if m.captionTracks.count() > 0
+        if m.captionTrack <> invalid and m.cues = invalid
+            ' Any track in the language once the text file has failed.
+            showStandIn(m.captionTask = invalid)
+        else
+            nativeSubtitlesOff()
+        end if
+        refreshControlRow()
+        return
+    end if
     index = Prairie.Tracks.matchSubtitleTrack(tracks, m.top.subtitleLanguage)
     if index >= 0
         showSubtitleTrack(index, false)
@@ -1025,6 +1230,7 @@ sub showSubtitleTrack(index as integer, remember as boolean)
     if track.TrackName <> invalid
         trackName = track.TrackName as string
     end if
+    m.video.suppressCaptions = false
     m.video.subtitleTrack = trackName
     m.video.globalCaptionMode = "On"
     m.subtitleTrackName = trackName
@@ -1035,9 +1241,14 @@ sub showSubtitleTrack(index as integer, remember as boolean)
     refreshControlRow()
 end sub
 
-sub subtitlesOff(remember as boolean)
+sub nativeSubtitlesOff()
+    m.video.suppressCaptions = true
     m.video.globalCaptionMode = "Off"
     m.subtitleTrackName = ""
+end sub
+
+sub subtitlesOff(remember as boolean)
+    captionsOff()
     if remember
         m.top.subtitleLanguage = ""
     end if
@@ -1114,7 +1325,13 @@ function pickerItemsFor(kind as string) as object
             end for
         end if
     else if kind = "subtitles"
-        items.push({ label: "Off", sublabel: "", checked: m.subtitleTrackName.len() = 0 })
+        items.push({ label: "Off", sublabel: "", checked: m.captionTrack = invalid and m.subtitleTrackName.len() = 0 })
+        if m.captionTracks.count() > 0
+            for each row in m.captionTracks
+                items.push({ label: row.label, sublabel: "", checked: m.captionTrack <> invalid and m.captionTrack.id = row.id })
+            end for
+            return items
+        end if
         for i = 0 to m.subtitleTracks.count() - 1
             track = m.subtitleTracks[i]
             trackName = ""
@@ -1270,6 +1487,8 @@ sub selectPickerItem()
     else if kind = "subtitles"
         if index = 0
             subtitlesOff(true)
+        else if m.captionTracks.count() > 0
+            showCaptionTrack(index - 1, true)
         else
             showSubtitleTrack(index - 1, true)
         end if
@@ -1462,6 +1681,7 @@ sub stopPlayback()
     m.upNextTimer.control = "stop"
     m.sleepTimer.control = "stop"
     m.noticeTimer.control = "stop"
+    stopCaptions()
     m.spinner.control = "stop"
     m.switching = true
     if m.video <> invalid
@@ -1474,6 +1694,7 @@ sub onPosition()
         return
     end if
     m.top.positionSeconds = mediaTimeline().origin + m.video.position
+    m.positionMs = nowMs()
     refreshSkip()
     updateUpNext(m.top.positionSeconds)
     refreshStatus()

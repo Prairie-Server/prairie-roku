@@ -14,6 +14,7 @@ import "pkg:/source/lib/Watch.bs"
 import "pkg:/source/lib/Playback.bs"
 import "pkg:/source/lib/QualityLadder.bs"
 import "pkg:/source/lib/Trickplay.bs"
+import "pkg:/source/lib/Captions.bs"
 import "pkg:/source/lib/Markers.bs"
 import "pkg:/source/lib/TrackMemory.bs"
 import "pkg:/source/lib/LiveTv.bs"
@@ -1816,6 +1817,7 @@ sub applyPlayerStream(playback as object)
         if playback.duration_seconds <> invalid
             m.screen.mediaDuration = playback.duration_seconds
         end if
+        m.screen.textSubtitles = Prairie.Captions.tracksFrom(playback.subtitles, m.session.serverUrl, m.session.accessToken)
         print "[playback] origin "; playback.timeline.origin; " start "; playback.timeline.playerStart; " length "; m.screen.mediaDuration; " reanchor "; m.screen.canReanchor
     end if
     m.screen.streamUrl = streamUrl

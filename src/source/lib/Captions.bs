@@ -1,0 +1,308 @@
+import "pkg:/source/lib/Tracks.bs"
+import "pkg:/source/lib/UrlUtils.bs"
+
+namespace Prairie.Captions
+    ' Subtitles the app reads and draws itself. The Video node prints ASS
+    ' override tags such as {\an8} as text and never hands the text over, so
+    ' the player fetches the server's WebVTT file for the track instead.
+
+    ' The plan's subtitle inventory as picker rows { id, url, language, label,
+    ' forced }: tracks with a text file. Picture subtitles (PGS, DVD) have none.
+    function tracksFrom(inventory as dynamic, serverUrl as string, token as dynamic) as object
+        rows = []
+        if type(inventory) <> "roArray"
+            return rows
+        end if
+        for each item in inventory
+            if type(item) = "roAssociativeArray" and item.unplayable <> true
+                path = textPath(text(item.url))
+                if path.len() > 0
+                    language = text(item.language)
+                    rows.push({
+                        id: text(item.track_id),
+                        url: Prairie.Url.buildStreamUrl(serverUrl, path, token, invalid),
+                        language: language,
+                        label: trackLabel(item, rows.count()),
+                        forced: item.forced = true
+                    })
+                end if
+            end if
+        end for
+        return rows
+    end function
+
+    ' The WebVTT form of a track's URL ("" when it has none). The server
+    ' converts ASS when asked for .vtt.
+    function textPath(url as string) as string
+        query = ""
+        path = url
+        mark = url.instr("?")
+        if mark >= 0
+            query = url.mid(mark)
+            path = url.left(mark)
+        end if
+        if LCase(path.right(4)) = ".ass"
+            path = path.left(path.len() - 4) + ".vtt"
+        end if
+        if LCase(path.right(4)) <> ".vtt"
+            return ""
+        end if
+        return path + query
+    end function
+
+    function trackLabel(item as object, index as integer) as string
+        label = Prairie.Tracks.subtitleLabel({ Language: text(item.language), Description: text(item.label) }, index)
+        lower = LCase(label)
+        if item.forced = true and lower.instr("forced") < 0
+            label = label + " · Forced"
+        end if
+        if item.hearing_impaired = true and lower.instr("sdh") < 0 and lower.instr("cc") < 0 and lower.instr("hearing") < 0
+            label = label + " · SDH"
+        end if
+        return label
+    end function
+
+    ' The row to turn on: the same track again, else the language, a full
+    ' track before a forced one; -1 for none.
+    function matchTrack(rows as object, id as string, language as string) as integer
+        if id.len() > 0
+            for i = 0 to rows.count() - 1
+                if rows[i].id = id
+                    return i
+                end if
+            end for
+        end if
+        forced = -1
+        for i = 0 to rows.count() - 1
+            if Prairie.Tracks.sameLanguage(rows[i].language, language)
+                if not rows[i].forced
+                    return i
+                end if
+                if forced < 0
+                    forced = i
+                end if
+            end if
+        end for
+        return forced
+    end function
+
+    ' Whether language names one row only, so the Video node's own track in
+    ' that language is surely the same one.
+    function isOnlyOne(rows as object, language as string) as boolean
+        count = 0
+        for each row in rows
+            if Prairie.Tracks.sameLanguage(row.language, language)
+                count = count + 1
+            end if
+        end for
+        return count = 1
+    end function
+
+    ' WebVTT to cues { start, finish, text, place }, in start order. place is
+    ' "top", "middle" or "bottom".
+    function parseVtt(body as string) as object
+        cues = []
+        lf = Chr(10)
+        lines = body.replace(Chr(13) + lf, lf).replace(Chr(13), lf).split(lf)
+        total = lines.count()
+        sorted = true
+        i = 0
+        while i < total
+            times = parseTiming(lines[i])
+            i = i + 1
+            if times <> invalid
+                cueText = ""
+                while i < total and lines[i].trim().len() > 0
+                    if cueText.len() > 0
+                        cueText = cueText + lf
+                    end if
+                    cueText = cueText + lines[i]
+                    i = i + 1
+                end while
+                cleaned = cleanText(cueText)
+                if cleaned.text.len() > 0
+                    place = times.place
+                    if cleaned.place.len() > 0
+                        place = cleaned.place
+                    end if
+                    if cues.count() > 0 and cues[cues.count() - 1].start > times.start
+                        sorted = false
+                    end if
+                    cues.push({ start: times.start, finish: times.finish, text: cleaned.text, place: place })
+                end if
+            end if
+        end while
+        if not sorted
+            cues.sortBy("start")
+        end if
+        return cues
+    end function
+
+    ' "00:01.000 --> 00:02.000 line:0" as { start, finish, place }, or invalid.
+    function parseTiming(line as string) as dynamic
+        arrow = line.instr("-->")
+        if arrow < 0
+            return invalid
+        end if
+        rest = line.mid(arrow + 3).trim()
+        settings = ""
+        gap = rest.instr(" ")
+        if gap >= 0
+            settings = rest.mid(gap + 1)
+            rest = rest.left(gap)
+        end if
+        start = parseTime(line.left(arrow).trim())
+        finish = parseTime(rest)
+        if start < 0 or finish <= start
+            return invalid
+        end if
+        return { start: start, finish: finish, place: placeFromSettings(settings) }
+    end function
+
+    ' "01:02:03.500" or "02:03.500" in seconds; -1 when it is neither.
+    function parseTime(value as string) as float
+        parts = value.replace(",", ".").split(":")
+        if parts.count() < 2 or parts.count() > 3
+            return -1.0
+        end if
+        seconds = 0.0
+        for each part in parts
+            if part.len() = 0
+                return -1.0
+            end if
+            seconds = seconds * 60 + Val(part)
+        end for
+        return seconds
+    end function
+
+    ' Where a cue's "line" setting puts it.
+    function placeFromSettings(settings as string) as string
+        for each setting in settings.split(" ")
+            if setting.left(5) = "line:"
+                value = setting.mid(5).split(",")[0]
+                number = Val(value)
+                if value.right(1) <> "%"
+                    ' Line numbers count from the top, negative from the bottom.
+                    if number >= 0 and number < 6
+                        return "top"
+                    end if
+                else if number < 34
+                    return "top"
+                else if number < 67
+                    return "middle"
+                end if
+            end if
+        end for
+        return "bottom"
+    end function
+
+    ' Text without ASS override blocks ({\an8}), markup or entities, and the
+    ' place an \an tag named ("" for none). Other text in braces stays.
+    function cleanText(raw as string) as object
+        place = ""
+        value = raw
+        backslash = Chr(92)
+        if value.instr("{" + backslash) >= 0
+            found = CreateObject("roRegex", "\{\\[^}]*\\?an([1-9])", "").match(value)
+            if found.count() > 1
+                spot = Val(found[1], 10)
+                place = "bottom"
+                if spot >= 7
+                    place = "top"
+                else if spot >= 4
+                    place = "middle"
+                end if
+            end if
+            value = CreateObject("roRegex", "\{\\[^}]*\}", "").replaceAll(value, "")
+        end if
+        if value.instr(backslash) >= 0
+            value = value.replace(backslash + "N", Chr(10)).replace(backslash + "n", Chr(10)).replace(backslash + "h", " ")
+        end if
+        if value.instr("<") >= 0
+            value = CreateObject("roRegex", "</?[a-zA-Z0-9][^>]*>", "").replaceAll(value, "")
+        end if
+        if value.instr("&") >= 0
+            value = value.replace("&lt;", "<").replace("&gt;", ">").replace("&nbsp;", " ").replace("&lrm;", "").replace("&rlm;", "").replace("&amp;", "&")
+        end if
+        ' Removed tags can leave empty lines behind.
+        kept = []
+        for each line in value.split(Chr(10))
+            if line.trim().len() > 0
+                kept.push(line.trim())
+            end if
+        end for
+        return { text: kept.join(Chr(10)), place: place }
+    end function
+
+    ' What shows at seconds: { top, middle, bottom }, "" where nothing does.
+    function shownAt(cues as object, seconds as float) as object
+        shown = { top: "", middle: "", bottom: "" }
+        ' The last cue that has started.
+        low = 0
+        high = cues.count() - 1
+        last = -1
+        while low <= high
+            half = Int((low + high) / 2)
+            if cues[half].start <= seconds
+                last = half
+                low = half + 1
+            else
+                high = half - 1
+            end if
+        end while
+        ' Cues overlap by a few at most.
+        first = last - 11
+        if first < 0
+            first = 0
+        end if
+        for i = first to last
+            cue = cues[i]
+            if cue.finish > seconds
+                already = shown[cue.place]
+                if already.len() = 0
+                    shown[cue.place] = cue.text
+                else if already <> cue.text
+                    shown[cue.place] = already + Chr(10) + cue.text
+                end if
+            end if
+        end for
+        return shown
+    end function
+
+    ' The TV's own caption settings (roDeviceInfo GetCaptionsOption) as
+    ' { size, color, background }.
+    function style(options as object) as object
+        sizes = { extrasmall: 30, small: 38, medium: 48, large: 58, extralarge: 70 }
+        colors = { white: "CCCCCC", brightwhite: "FFFFFF", black: "000000", red: "FF0000", green: "00FF00", blue: "0000FF", yellow: "FFFF00", magenta: "FF00FF", cyan: "00FFFF" }
+        opacities = { off: "00", "25%": "40", "50%": "80", "75%": "BF", "100%": "FF" }
+        size = sizes[optionKey(options.size)]
+        if size = invalid
+            size = 48
+        end if
+        return {
+            size: size,
+            color: "0x" + pick(colors, options.color, "FFFFFF") + pick(opacities, options.opacity, "FF"),
+            background: "0x" + pick(colors, options.backgroundColor, "000000") + pick(opacities, options.backgroundOpacity, "BF")
+        }
+    end function
+
+    function pick(values as object, option as dynamic, fallback as string) as string
+        value = values[optionKey(option)]
+        if value = invalid
+            return fallback
+        end if
+        return value
+    end function
+
+    function optionKey(option as dynamic) as string
+        return LCase(text(option)).replace(" ", "").replace("_", "")
+    end function
+
+    function text(value as dynamic) as string
+        if type(value) = "roString" or type(value) = "String"
+            return (value as string).trim()
+        end if
+        return ""
+    end function
+
+end namespace
