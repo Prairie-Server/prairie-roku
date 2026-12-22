@@ -16,6 +16,7 @@ function navIcon(entryId as string) as string
         music: "music",
         audiobooks: "audiobooks",
         foryou: "for-you",
+        requests: "discover",
         calendar: "calendar",
         livetv: "live-tv"
     }
@@ -39,6 +40,12 @@ sub init()
 end sub
 
 sub onEntries()
+    ' Tabs can arrive while the bar has focus: stay on the same one.
+    focusedId = ""
+    onAvatar = m.hasProfile and m.index = m.tabs.count()
+    if m.index < m.tabs.count()
+        focusedId = m.tabs[m.index].id
+    end if
     while m.row.getChildCount() > 0
         m.row.removeChildIndex(0)
     end while
@@ -55,10 +62,33 @@ sub onEntries()
             m.tabs.push(buildTab(entry))
         end if
     end for
+    kept = indexOfId(focusedId)
+    if onAvatar and m.hasProfile
+        m.index = m.tabs.count()
+    else if kept >= 0
+        m.index = kept
+    end if
     if m.index >= itemCount()
         m.index = 0
     end if
+    fitTabs()
     onPaint()
+end sub
+
+' Shrinks the centred tabs when all of them (up to ten) would reach the
+' wordmark or the avatar.
+sub fitTabs()
+    maxWidth = 1470
+    total = 6 * (m.tabs.count() - 1)
+    for each navTab in m.tabs
+        total = total + navTab.fill.width
+    end for
+    scale = 1.0
+    if total > maxWidth
+        scale = maxWidth / total
+    end if
+    m.row.scaleRotateCenter = [0, pillHeight() / 2]
+    m.row.scale = [scale, scale]
 end sub
 
 function buildTab(entry as object) as object

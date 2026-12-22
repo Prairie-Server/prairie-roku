@@ -44,6 +44,7 @@ const ICONS = {
   home: "house",
   calendar: "calendar-days",
   "for-you": "sparkles",
+  discover: "compass",
   "live-tv": "radio-tower",
   movies: "clapperboard",
   series: "tv",

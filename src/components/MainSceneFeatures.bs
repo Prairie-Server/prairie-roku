@@ -690,13 +690,14 @@ sub applyRequestsStatus(response as object)
     if response.ok = true
         m.requestFeatures = Prairie.RequestDetail.featuresFromStatus(response.data)
     end if
+    paintHomeNav()
 end sub
 
 function isRequestsOff(response as object) as boolean
     return Prairie.Requests.isRequestsOffError(responseStatus(response), responseCode(response))
 end function
 
-' The server turned requests off: leave for Home and drop the menu entry.
+' The server turned requests off: leave for Home and drop the Discover tab.
 sub closeRequestsToHome()
     m.requestsEnabled = false
     m.requestsKnown = true
@@ -704,13 +705,13 @@ sub closeRequestsToHome()
     showMessage("Requests", "Requests are turned off on this server.")
 end sub
 
-' Requests hub: the viewer's requests, then the server's Discover rows in
+' The Discover tab: the viewer's requests, then the server's Discover rows in
 ' row_order, each with See all.
 sub showRequestsHub()
     m.hubMine = []
     m.hubReady = false
-    screen = createRowsScreen("requestsHub", "Discover", false)
-    screen.eyebrow = "Requests"
+    screen = createRowsScreen("requestsHub", "Discover", true)
+    screen.navSelectedId = "requests"
     screen.exploreLabel = "See all"
     screen.observeField("exploreRow", "onRequestsExploreRow")
     if m.session = invalid

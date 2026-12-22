@@ -903,7 +903,7 @@ sub resetNavCacheForSession()
 end sub
 
 function currentNavEntries() as object
-    return Prairie.Nav.topEntries(m.navLibraries, m.navHasLiveTv)
+    return Prairie.Nav.topEntries(m.navLibraries, m.navHasLiveTv, m.requestsEnabled = true)
 end function
 
 sub paintHomeNav()
@@ -1223,7 +1223,7 @@ sub showProfileMenu()
         title = m.session.profileName as string
     end if
     dialog.title = title
-    dialog.buttons = Prairie.Nav.profileMenuLabels(m.requestsEnabled)
+    dialog.buttons = Prairie.Nav.profileMenuLabels()
     dialog.observeField("buttonSelected", "onProfileMenuButton")
     m.profileMenuDialog = dialog
     m.top.dialog = dialog
@@ -1233,13 +1233,11 @@ sub onProfileMenuButton()
     if m.profileMenuDialog = invalid
         return
     end if
-    choice = Prairie.Nav.profileMenuIdAt(m.profileMenuDialog.buttonSelected, m.requestsEnabled)
+    choice = Prairie.Nav.profileMenuIdAt(m.profileMenuDialog.buttonSelected)
     m.profileMenuDialog.close = true
     m.profileMenuDialog = invalid
     if choice = "switchProfile"
         switchProfile()
-    else if choice = "requests"
-        showRequestsHub()
     else if choice = "settings"
         showSettings()
     else if choice = "switchServer"
@@ -2390,6 +2388,8 @@ sub onHomeNavRequested()
         showHome()
     else if entryId = "foryou"
         showForYou()
+    else if entryId = "requests"
+        showRequestsHub()
     else if entryId = "calendar"
         showCalendar()
     else if entryId = "livetv"
