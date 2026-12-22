@@ -42,6 +42,16 @@ namespace tests
             m.assertTrue(Prairie.Timeline.canSeekLocally(Prairie.Timeline.fromPlan(invalid), 50.0, 0.0))
         end sub
 
+        @describe("holdStep")
+        @it("moves faster the longer the key is held")
+        sub _()
+            m.assertEqual(Prairie.Timeline.holdStep(0, 10), 10)
+            m.assertEqual(Prairie.Timeline.holdStep(999, 15), 15)
+            m.assertEqual(Prairie.Timeline.holdStep(1000, 10), 30)
+            m.assertEqual(Prairie.Timeline.holdStep(3000, 10), 60)
+            m.assertEqual(Prairie.Timeline.holdStep(6000, 10), 120)
+        end sub
+
         @describe("duration and clamp")
         @it("prefers the file's length")
         sub _()

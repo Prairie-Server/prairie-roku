@@ -223,6 +223,7 @@
         <Timer id="qualityPillTimer" repeat="false" duration="10" />
         <Timer id="chromeTimer" repeat="false" duration="5" />
         <Timer id="scrubTimer" repeat="false" duration="0.4" />
+        <Timer id="holdTimer" repeat="false" duration="0.4" />
         <Timer id="upNextTimer" repeat="true" duration="1" />
         <Timer id="sleepTimer" repeat="true" duration="1" />
         <Timer id="noticeTimer" repeat="false" duration="4" />

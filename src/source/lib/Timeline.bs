@@ -77,6 +77,19 @@ namespace Prairie.Timeline
         return origin + playerSeconds
     end function
 
+    ' Seconds to move per step while a seek key is held: the longer the hold,
+    ' the bigger the step (player_screen.dart playerSeekHoldStep).
+    function holdStep(heldMs as integer, firstStep as integer) as integer
+        if heldMs >= 6000
+            return 120
+        else if heldMs >= 3000
+            return 60
+        else if heldMs >= 1000
+            return 30
+        end if
+        return firstStep
+    end function
+
     function clamp(target as float, durationSeconds as float) as float
         if target < 0
             return 0.0
