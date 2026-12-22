@@ -147,10 +147,10 @@ sub onItems()
     appendRows(content, requestItems, "Available to request", labelled)
     if labelled
         m.results.showRowLabel = [true]
-        m.results.itemSize = [1848, 498]
+        m.results.itemSize = [1872, 498]
     else
         m.results.showRowLabel = [false]
-        m.results.itemSize = [1848, 462]
+        m.results.itemSize = [1872, 462]
     end if
     m.results.content = content
 end sub

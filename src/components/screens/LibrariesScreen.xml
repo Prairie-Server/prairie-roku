@@ -38,7 +38,7 @@
             id="libraryList"
             translation="[25, 144]"
             itemComponentName="LibraryTile"
-            itemSize="[1846, 234]"
+            itemSize="[1871, 234]"
             rowItemSize="[[350, 210]]"
             numRows="4"
             itemSpacing="[0, 24]"

@@ -42,7 +42,7 @@
             id="results"
             translation="[24, 300]"
             itemComponentName="HomeCard"
-            itemSize="[1848, 438]"
+            itemSize="[1872, 438]"
             rowItemSize="[[210, 438]]"
             numRows="2"
             itemSpacing="[0, 36]"

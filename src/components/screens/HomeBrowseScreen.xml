@@ -52,7 +52,7 @@
             id="rails"
             translation="[24, 144]"
             itemComponentName="HomeCard"
-            itemSize="[1848, 462]"
+            itemSize="[1872, 462]"
             numRows="3"
             itemSpacing="[0, 96]"
             showRowLabel="[true]"

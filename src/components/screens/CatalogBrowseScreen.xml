@@ -54,12 +54,13 @@
         <Label id="errorLabel" text="" translation="[36, 117]" width="1848" color="0xE07070FF" />
         <Label id="statusLabel" text="" translation="[0, 520]" width="1920" horizAlign="center" color="0x9AA3B2FF" />
 
+        <!-- Rows clip at itemSize: 36 px past the last card, for its 12 px inset and the focus growth. -->
         <Group id="gridClip">
             <RowList
                 id="grid"
                 translation="[36, 186]"
                 itemComponentName="HomeCard"
-                itemSize="[1824, 486]"
+                itemSize="[1860, 486]"
                 rowItemSize="[[240, 462]]"
                 rowHeights="[486]"
                 numRows="3"
