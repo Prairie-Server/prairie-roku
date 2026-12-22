@@ -22,6 +22,27 @@ namespace Prairie.Tracks
         }
     end function
 
+    ' The languages to choose a preferred subtitle language from, as on
+    ' Tizen/webOS (settings_screen.dart): { code, label, checked }, "" for none.
+    ' A current choice that isn't listed is added at the end.
+    function languageChoices(current as string) as object
+        choices = [{ code: "", label: "Off / none", checked: current.trim().len() = 0 }]
+        found = choices[0].checked
+        for each code in ["eng", "spa", "fra", "deu", "ita", "por", "jpn", "kor", "chi", "nld", "pol", "rus", "swe", "nor", "dan", "fin", "ara", "hin"]
+            checked = not found and sameLanguage(code, current)
+            found = found or checked
+            choices.push({ code: code, label: humanizeLanguage(code), checked: checked })
+        end for
+        if not found
+            label = humanizeLanguage(current)
+            if label = "Unknown"
+                label = current
+            end if
+            choices.push({ code: current, label: label, checked: true })
+        end if
+        return choices
+    end function
+
     ' "en-US" / "en_US" -> "en", lower case.
     function lookupKey(raw as string) as string
         lower = LCase(raw.trim())

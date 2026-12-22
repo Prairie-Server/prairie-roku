@@ -19,6 +19,32 @@ namespace tests
             m.assertEqual(Prairie.Tracks.humanizeLanguage("und"), "Unknown")
         end sub
 
+        @describe("languageChoices")
+        @it("lists the languages and ticks the current one")
+        sub _()
+            choices = Prairie.Tracks.languageChoices("")
+            m.assertEqual(choices.count(), 19)
+            m.assertEqual(choices[0].label, "Off / none")
+            m.assertTrue(choices[0].checked)
+            m.assertEqual(choices[1].code, "eng")
+            m.assertEqual(choices[1].label, "English")
+            m.assertFalse(choices[1].checked)
+            choices = Prairie.Tracks.languageChoices("fre")
+            m.assertEqual(choices.count(), 19)
+            m.assertFalse(choices[0].checked)
+            m.assertEqual(choices[3].label, "French")
+            m.assertTrue(choices[3].checked)
+        end sub
+
+        @it("keeps a choice that isn't listed")
+        sub _()
+            choices = Prairie.Tracks.languageChoices("tur")
+            m.assertEqual(choices.count(), 20)
+            m.assertEqual(choices[19].label, "Turkish")
+            m.assertTrue(choices[19].checked)
+            m.assertEqual(Prairie.Tracks.languageChoices("xx")[19].label, "xx")
+        end sub
+
         @describe("sameLanguage")
         @it("matches codes, regions and names loosely")
         sub _()

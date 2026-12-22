@@ -1,4 +1,5 @@
 import "pkg:/source/lib/Theme.bs"
+import "pkg:/source/lib/Tracks.bs"
 
 ' Content column: x 438, 1428 wide (1920 less the sidebar and 54 px margins).
 function contentWidth() as integer
@@ -11,7 +12,8 @@ sub init()
     m.title = m.top.findNode("title")
     m.sidebar = m.top.findNode("sidebar")
     m.content = m.top.findNode("content")
-    m.subtitleInput = m.top.findNode("subtitleInput")
+    m.languagePicker = invalid
+    m.languageChoices = []
 
     m.title.font = prairieDisplayFont(33)
     m.title.translation = [54 + m.backButton.width + 24, 36]
@@ -27,16 +29,14 @@ sub init()
 
     m.top.observeField("forceDirectPlay", "refreshValues")
     m.top.observeField("forceTranscode", "refreshValues")
-    m.top.observeField("preferredSubtitleLanguage", "onPreferredLang")
+    m.top.observeField("preferredSubtitleLanguage", "refreshValues")
     m.top.observeField("appVersion", "refreshValues")
     m.top.observeField("updateLabel", "refreshValues")
     m.top.observeField("latestVersionLabel", "refreshValues")
     m.top.observeField("changelogUrl", "refreshValues")
     m.top.observeField("profileSelection", "refreshValues")
     m.top.observeField("profileSelectionDescription", "refreshValues")
-    ' The keyboard hands focus back to its (hidden) field: pass it on to the row.
-    m.subtitleInput.observeField("focusedChild", "onSubtitleInputFocus")
-    onPreferredLang()
+    refreshValues()
     showSection(0)
 end sub
 
@@ -65,8 +65,8 @@ sub buildPanels()
         { id: "forceTranscode", label: "Force transcode", hint: "Ask Prairie to transcode (clears Force direct play).", actionable: true },
         { id: "playMethod", label: "Play method", hint: "", actionable: false }
     ])
-    addPanel("Subtitles", "Applied once subtitles are turned on for a title.", [
-        { id: "subtitleLanguage", label: "Preferred language", hint: "A three-letter language code such as eng; leave it blank for none.", actionable: true }
+    addPanel("Subtitles", "Titles with subtitles in this language start with them on.", [
+        { id: "subtitleLanguage", label: "Preferred language", hint: "", actionable: true }
     ])
     addPanel("About", "", [
         { id: "version", label: "Version", hint: "", actionable: false },
@@ -132,11 +132,6 @@ end sub
 
 ' ------------------------------------------------------------- values ----
 
-sub onPreferredLang()
-    m.subtitleInput.text = m.top.preferredSubtitleLanguage
-    refreshValues()
-end sub
-
 sub refreshValues()
     direct = m.top.forceDirectPlay
     transcode = m.top.forceTranscode
@@ -158,7 +153,7 @@ sub refreshValues()
     end if
     profileRow.hint = m.top.profileSelectionDescription
 
-    m.rowsById.subtitleLanguage.value = languageLabel(m.subtitleInput.text)
+    m.rowsById.subtitleLanguage.value = languageLabel(m.top.preferredSubtitleLanguage)
     m.rowsById.servers.value = "Open"
 
     m.rowsById.version.value = blankDash(m.top.appVersion)
@@ -191,22 +186,13 @@ function blankDash(value as string) as string
     return value
 end function
 
-' The language's name for the codes Tizen/webOS lists (settings_screen.dart).
 function languageLabel(code as string) as string
-    trimmed = LCase(code.trim())
-    if trimmed.len() = 0
-        return "Off / none"
-    end if
-    names = {
-        eng: "English", spa: "Spanish", fra: "French", deu: "German", ita: "Italian",
-        por: "Portuguese", jpn: "Japanese", kor: "Korean", chi: "Chinese", nld: "Dutch",
-        pol: "Polish", rus: "Russian", swe: "Swedish", nor: "Norwegian", dan: "Danish",
-        fin: "Finnish", ara: "Arabic", hin: "Hindi"
-    }
-    if names.doesExist(trimmed)
-        return names[trimmed]
-    end if
-    return trimmed
+    for each choice in Prairie.Tracks.languageChoices(code)
+        if choice.checked
+            return choice.label
+        end if
+    end for
+    return code
 end function
 
 ' ------------------------------------------------------------- focus ----
@@ -250,12 +236,6 @@ sub focusRow(index as integer)
     rows[index].setFocus(true)
 end sub
 
-sub onSubtitleInputFocus()
-    if m.subtitleInput.hasFocus()
-        m.rowsById.subtitleLanguage.setFocus(true)
-    end if
-end sub
-
 ' ------------------------------------------------------------ actions ----
 
 ' Settings apply at once, as on Tizen/webOS.
@@ -263,7 +243,7 @@ sub saveSettings()
     m.top.saveRequested = {
         forceDirectPlay: m.top.forceDirectPlay,
         forceTranscode: m.top.forceTranscode,
-        preferredSubtitleLanguage: m.subtitleInput.text.trim()
+        preferredSubtitleLanguage: m.top.preferredSubtitleLanguage
     }
 end sub
 
@@ -291,7 +271,7 @@ sub activateRow(rowId as string)
         end if
         saveSettings()
     else if rowId = "subtitleLanguage"
-        openKeyboard(m.subtitleInput, "Subtitle language")
+        openLanguagePicker()
     else if rowId = "changelog"
         showChangelogUrl()
     end if
@@ -333,12 +313,35 @@ sub onChangelogDialogButton()
     end if
 end sub
 
-' A typed subtitle language is saved at once.
-sub keyboardEntered(field as object)
-    if field.isSameNode(m.subtitleInput)
-        saveSettings()
-        refreshValues()
+sub openLanguagePicker()
+    m.languageChoices = Prairie.Tracks.languageChoices(m.top.preferredSubtitleLanguage)
+    picker = m.top.createChild("ListPicker")
+    picker.titleText = "Preferred language"
+    picker.items = m.languageChoices
+    picker.observeField("picked", "onLanguagePicked")
+    picker.observeField("closed", "closeLanguagePicker")
+    m.languagePicker = picker
+    picker.setFocus(true)
+end sub
+
+' A pick is saved at once.
+sub onLanguagePicked(event as object)
+    index = event.getData()
+    closeLanguagePicker()
+    if index < 0 or index >= m.languageChoices.count()
+        return
     end if
+    m.top.preferredSubtitleLanguage = m.languageChoices[index].code
+    saveSettings()
+    refreshValues()
+end sub
+
+sub closeLanguagePicker()
+    if m.languagePicker <> invalid
+        m.top.removeChild(m.languagePicker)
+        m.languagePicker = invalid
+    end if
+    m.rowsById.subtitleLanguage.setFocus(true)
 end sub
 
 function isNavKey(key as string) as boolean

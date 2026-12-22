@@ -26,7 +26,6 @@
     </interface>
     <script type="text/brightscript" uri="SettingsScreen.bs" />
     <script type="text/brightscript" uri="pkg:/components/Fonts.bs" />
-    <script type="text/brightscript" uri="pkg:/components/KeyboardInput.bs" />
     <children>
         <Poster id="backdrop" uri="pkg:/images/ui/page-bg.png" width="1920" height="1080" />
 
@@ -36,8 +35,5 @@
 
         <Group id="sidebar" translation="[54, 129]" />
         <Group id="content" translation="[438, 129]" />
-
-        <!-- The keyboard's target for the subtitle language; never shown. -->
-        <PrairieTextField id="subtitleInput" visible="false" width="400" hintText="eng" maxTextLength="12" />
     </children>
 </component>
