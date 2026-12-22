@@ -486,6 +486,12 @@ sub onSeasons()
     m.seasonIndex = 0
     if m.seasonChips.count() > 0
         m.selectedSeason = m.seasonChips[0].number
+        for i = 0 to m.seasonChips.count() - 1
+            if m.seasonChips[i].number = m.top.startSeason
+                m.seasonIndex = i
+                m.selectedSeason = m.top.startSeason
+            end if
+        end for
     end if
     paintFacts()
     paintChips()
@@ -822,6 +828,21 @@ sub focusDefault()
     focusZone("actions")
 end sub
 
+' Back from an episode's page: focus that episode. The hero when it is gone.
+sub focusEpisode(contentId as string)
+    content = m.episodeGrid.content
+    if content <> invalid and m.episodesY >= 0
+        for i = 0 to content.getChildCount() - 1
+            if content.getChild(i).contentId = contentId
+                m.episodeGrid.jumpToItem = i
+                focusZone("episodes")
+                return
+            end if
+        end for
+    end if
+    focusDefault()
+end sub
+
 ' The parts below `zone`, top to bottom, that can take focus.
 function zonesBelow(zone as string) as object
     order = ["back", "actions", "seasons", "episodes", "rails", "details"]
@@ -917,8 +938,15 @@ sub onEpisodeSelected()
     end if
     item = content.getChild(index)
     if item.contentId <> invalid
-        requestPlay(item.contentId as string, item.titleText as string)
+        openEpisode(item.contentId as string)
     end if
+end sub
+
+sub openEpisode(contentId as string)
+    if m.top.busy or contentId.len() = 0
+        return
+    end if
+    m.top.episodeSelected = contentId
 end sub
 
 function onKeyEvent(key as string, press as boolean) as boolean

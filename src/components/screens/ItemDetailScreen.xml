@@ -23,6 +23,10 @@
         <field id="busy" type="bool" value="false" />
         <field id="errorText" type="string" value="" />
         <field id="playRequested" type="assocarray" />
+        <!-- An episode picked from the grid: opens its page. -->
+        <field id="episodeSelected" type="string" value="" alwaysNotify="true" />
+        <!-- Season to show first; set before seasons. -->
+        <field id="startSeason" type="int" value="-1" />
         <field id="seasonSelected" type="int" value="-1" alwaysNotify="true" />
         <field id="userRating" type="int" value="0" />
         <field id="rateRequested" type="boolean" value="false" alwaysNotify="true" />
@@ -42,6 +46,7 @@
         <field id="playTarget" type="string" value="" />
         <field id="noticeText" type="string" value="" alwaysNotify="true" />
         <function name="focusDefault" />
+        <function name="focusEpisode" />
     </interface>
     <script type="text/brightscript" uri="ItemDetailScreen.bs" />
     <script type="text/brightscript" uri="pkg:/components/Fonts.bs" />

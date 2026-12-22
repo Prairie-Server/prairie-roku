@@ -15,6 +15,10 @@ namespace tests
             m.assertEqual(Prairie.DetailFacts.sourcesLine({ type: "movie", genres: ["Drama", "Thriller", "Crime"] }), "Movie · Drama · Thriller")
             m.assertEqual(Prairie.DetailFacts.sourcesLine({ type: "series", genres: [{ name: "Comedy" }] }), "TV Show · Comedy")
             m.assertEqual(Prairie.DetailFacts.sourcesLine({ type: "movie" }), "Movie")
+            episode = { type: "episode", series_title: "Percy Jackson", season_number: 1, episode_number: 3, genres: ["Fantasy"] }
+            m.assertEqual(Prairie.DetailFacts.sourcesLine(episode), "Percy Jackson · S1 · E3")
+            m.assertEqual(Prairie.DetailFacts.sourcesLine({ type: "episode", series_title: "Percy Jackson" }), "Percy Jackson")
+            m.assertEqual(Prairie.DetailFacts.sourcesLine({ type: "episode", genres: ["Fantasy"] }), "Episode · Fantasy")
         end sub
 
         @describe("facts")

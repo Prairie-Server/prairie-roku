@@ -69,6 +69,10 @@ sub init()
     m.navCacheKey = ""
     m.homeReturnFocus = invalid
     m.detailChain = invalid
+    ' Way back from an episode's page (DetailChain.openEpisode), and what the
+    ' series page then reopens on: { season, episodeId }.
+    m.episodeOrigin = invalid
+    m.seriesRestore = invalid
     m.profilesBackRoute = ""
     m.profileMenuDialog = invalid
     m.episodesSeason = -1
@@ -1291,11 +1295,13 @@ sub showItemDetail(contentId as string, backRoute = "" as string)
     m.keepThemeMusic = false
     m.route = "detail"
     m.detailItem = invalid
+    m.seriesRestore = invalid
     screen = CreateObject("roSGNode", "ItemDetailScreen")
     observeDetailFeatures(screen)
     observeDetailExtras(screen)
     screen.observeField("playRequested", "onDetailPlayRequested")
     screen.observeField("seasonSelected", "onDetailSeasonSelected")
+    screen.observeField("episodeSelected", "onDetailEpisodeSelected")
     screen.observeField("similarSelected", "onDetailSimilarSelected")
     screen.observeField("backRequested", "onDetailBack")
     screen.observeField("rateRequested", "onDetailRateRequested")
@@ -2642,7 +2648,13 @@ sub onDetailBack()
         return
     end if
     back = m.detailBackRoute
-    if back = "section" and m.browseSection <> invalid
+    if back = "series" and m.episodeOrigin <> invalid
+        series = m.episodeOrigin
+        m.episodeOrigin = series.outer
+        m.detailChain = series.chain
+        showItemDetail(series.seriesId, series.backRoute)
+        m.seriesRestore = { season: series.season, episodeId: series.episodeId }
+    else if back = "section" and m.browseSection <> invalid
         showSectionBrowse(m.browseSection)
     else if back = "tab" and m.browseTab <> invalid
         showTabBrowse()
@@ -2675,11 +2687,24 @@ function ratingInFlight() as boolean
     return m.pending = "setRating" or m.pending = "ratingRefresh"
 end function
 
+' An episode opens its own page: Resume, Start Over, audio and subtitles.
+sub onDetailEpisodeSelected()
+    contentId = m.screen.episodeSelected
+    if contentId.len() = 0 or ratingInFlight()
+        return
+    end if
+    page = { contentId: m.detailContentId, backRoute: m.detailBackRoute, chain: m.detailChain }
+    m.episodeOrigin = Prairie.DetailChain.openEpisode(m.episodeOrigin, page, m.episodesSeason, contentId)
+    m.detailChain = invalid
+    showItemDetail(contentId, "series")
+end sub
+
 sub onDetailSeasonSelected()
     seasonNumber = m.screen.seasonSelected
     if seasonNumber < 0 or ratingInFlight()
         return
     end if
+    m.seriesRestore = invalid
     loadEpisodes(seasonNumber)
 end sub
 
@@ -2720,7 +2745,18 @@ sub onPlayerExit()
     stopPlaybackSessionAsync()
     m.playbackSession = invalid
     savedBack = m.detailBackRoute
-    contentId = m.detailContentId
+    contentId = Prairie.DetailChain.afterPlayer(m.detailContentId, m.detailItem, m.playLaunch)
+    if contentId <> m.detailContentId and savedBack = "series" and m.episodeOrigin <> invalid
+        m.episodeOrigin.episodeId = contentId
+        if m.playLaunch.watch.season_number <> invalid
+            m.episodeOrigin.season = m.playLaunch.watch.season_number as integer
+        end if
+    end if
+    ' A series page comes back on the season it was left on.
+    restore = invalid
+    if m.detailItem <> invalid and isSeriesDetail(m.detailItem)
+        restore = { season: m.episodesSeason, episodeId: "" }
+    end if
     returnRoute = m.playerReturnRoute
     m.playerReturnRoute = ""
     if returnRoute = "boxset" and m.boxSetPage <> invalid
@@ -2728,6 +2764,7 @@ sub onPlayerExit()
     else if contentId.len() > 0
         showItemDetail(contentId)
         m.detailBackRoute = savedBack
+        m.seriesRestore = restore
     else
         showHome()
     end if
@@ -3482,9 +3519,15 @@ sub onHttpResponse()
         end if
     else if pending = "seasons"
         seasons = Prairie.Catalog.seasonsFromResponse(response.data)
+        wanted = -1
+        if m.seriesRestore <> invalid
+            wanted = m.seriesRestore.season
+        end if
+        startSeason = Prairie.DetailChain.startSeason(seasons, wanted)
+        m.screen.startSeason = startSeason
         m.screen.seasons = seasons
-        if seasons.count() > 0 and seasons[0].season_number <> invalid
-            loadEpisodes(seasons[0].season_number as integer)
+        if startSeason >= 0
+            loadEpisodes(startSeason)
         else
             m.screen.callFunc("focusDefault")
         end if
@@ -3492,7 +3535,13 @@ sub onHttpResponse()
         episodes = Prairie.Catalog.episodesFromResponse(response.data)
         m.screen.episodeSeason = m.episodesSeason
         m.screen.episodes = episodes
-        m.screen.callFunc("focusDefault")
+        restore = m.seriesRestore
+        m.seriesRestore = invalid
+        if restore <> invalid and restore.episodeId.len() > 0
+            m.screen.callFunc("focusEpisode", restore.episodeId)
+        else
+            m.screen.callFunc("focusDefault")
+        end if
     else if pending = "watchForPlay"
         watch = response.data
         if watch = invalid

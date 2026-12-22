@@ -56,8 +56,19 @@ namespace Prairie.DetailFacts
         return out
     end function
 
-    ' The amber line over the title: "Movie · Drama · Thriller".
+    ' The amber line over the title: "Movie · Drama · Thriller", or for an
+    ' episode its series and number: "Percy Jackson · S1 · E3".
     function sourcesLine(detail as object) as string
+        if typeLabel(detail.type) = "Episode" and detail.series_title <> invalid and (detail.series_title as string).trim().len() > 0
+            place = [(detail.series_title as string).trim()]
+            if detail.season_number <> invalid
+                place.push("S" + Int(detail.season_number).toStr())
+            end if
+            if detail.episode_number <> invalid
+                place.push("E" + Int(detail.episode_number).toStr())
+            end if
+            return place.join(" · ")
+        end if
         parts = [typeLabel(detail.type)]
         genres = stringList(detail.genres)
         for i = 0 to genres.count() - 1
