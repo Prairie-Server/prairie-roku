@@ -1412,6 +1412,8 @@ end sub
 ' restore the focus of the current zone.
 sub focusDefault()
     applyFocus()
+    ' Called once on screen: loading started before that.
+    refreshSpinner()
 end sub
 
 sub stopPlayback()

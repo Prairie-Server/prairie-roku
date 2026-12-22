@@ -26,13 +26,15 @@ sub serveRequests()
     port = CreateObject("roMessagePort")
     m.top.observeField("request", port)
     m.top.observeField("control", port)
+    ' Messages read while waiting on a slow request, for drainRequests.
+    m.early = []
     queue = []
     if m.top.request <> invalid
         queue.push(m.top.request)
     end if
     while true
         if queue.count() > 0
-            result = performRequest(queue.shift())
+            result = performRequest(queue.shift(), port)
             arrived = drainRequests(port)
             if arrived = invalid
                 return
@@ -65,8 +67,10 @@ end sub
 ' Requests set while one was running, oldest first; invalid on a stop.
 function drainRequests(port as object) as dynamic
     arrived = []
-    msg = port.getMessage()
-    while msg <> invalid
+    newerRequestWaiting(port)
+    messages = m.early
+    m.early = []
+    for each msg in messages
         if type(msg) = "roSGNodeEvent"
             if msg.getField() = "request"
                 arrived.push(msg.getData())
@@ -74,12 +78,47 @@ function drainRequests(port as object) as dynamic
                 return invalid
             end if
         end if
-        msg = port.getMessage()
-    end while
+    end for
     return arrived
 end function
 
-function performRequest(request as dynamic) as object
+' True once a newer request, or a stop, is waiting on the task's port. The
+' messages read to find out are kept for drainRequests.
+function newerRequestWaiting(port as object) as boolean
+    msg = port.getMessage()
+    while msg <> invalid
+        if type(msg) = "roSGNodeEvent"
+            if msg.getField() = "request"
+                m.early.push(msg)
+            else if msg.getField() = "control" and LCase(msg.getData() as string) = "stop"
+                m.early.push(msg)
+            end if
+        end if
+        msg = port.getMessage()
+    end while
+    return m.early.count() > 0
+end function
+
+' The transfer's event, or invalid on a timeout or when an abandonable
+' request is overtaken by a newer one.
+function waitForTransfer(port as object, timeoutMs as integer, taskPort as dynamic) as dynamic
+    if taskPort = invalid
+        return wait(timeoutMs, port)
+    end if
+    clock = CreateObject("roTimespan")
+    while clock.totalMilliseconds() < timeoutMs
+        msg = wait(200, port)
+        if msg <> invalid
+            return msg
+        end if
+        if newerRequestWaiting(taskPort)
+            return invalid
+        end if
+    end while
+    return invalid
+end function
+
+function performRequest(request as dynamic, taskPort = invalid as dynamic) as object
     if request = invalid or request.url = invalid
         return {
             ok: false,
@@ -130,7 +169,10 @@ function performRequest(request as dynamic) as object
         }
     end if
 
-    msg = wait(timeoutMs, port)
+    if request.abandonable <> true or m.top.everyRequest
+        taskPort = invalid
+    end if
+    msg = waitForTransfer(port, timeoutMs, taskPort)
     if msg = invalid
         transfer.asyncCancel()
         return {

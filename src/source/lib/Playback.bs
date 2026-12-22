@@ -1,3 +1,4 @@
+import "pkg:/source/lib/ApiClient.bs"
 import "pkg:/source/lib/Timeline.bs"
 import "pkg:/source/lib/UrlUtils.bs"
 import "pkg:/source/lib/PlaybackSettings.bs"
@@ -37,6 +38,22 @@ namespace Prairie.Playback
         return -1
     end function
 
+
+    ' The server gives its encoder 30 seconds to produce the first picture, on
+    ' top of planning, so the usual 30-second limit gives up too early. As on
+    ' Tizen/webOS (transcodeStartupTimeout).
+    function streamStartTimeoutMs() as integer
+        return 90000
+    end function
+
+    ' Request options for anything that makes the server open a stream.
+    ' Leaving the player abandons it, so the next page doesn't wait for it.
+    function streamStartOptions(session as object) as object
+        options = Prairie.Api.sessionOptions(session)
+        options.timeoutMs = streamStartTimeoutMs()
+        options.abandonable = true
+        return options
+    end function
 
     function startPath() as string
         return "/api/v2/playback/start"

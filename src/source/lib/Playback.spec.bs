@@ -17,6 +17,21 @@ namespace tests
             m.assertEqual(Prairie.Playback.fileIdText(invalid), "")
         end sub
 
+        @describe("streamStartOptions")
+        @it("waits longer than the server's own encoder limit and can be abandoned")
+        sub _()
+            session = { serverUrl: "https://prairie.example", accessToken: "tok", profileId: "p1", profileToken: "pt" }
+            options = Prairie.Playback.streamStartOptions(session)
+            m.assertEqual(options.serverUrl, "https://prairie.example")
+            m.assertEqual(options.accessToken, "tok")
+            start = Prairie.Api.buildRequest(options, Prairie.Playback.startPath(), "POST", "{}")
+            m.assertEqual(start.timeoutMs, 90000)
+            m.assertTrue(start.abandonable)
+            other = Prairie.Api.buildRequest(Prairie.Api.sessionOptions(session), "/x")
+            m.assertEqual(other.timeoutMs, Prairie.Api.defaultTimeoutMs())
+            m.assertFalse(other.abandonable)
+        end sub
+
         @describe("paths and bodies")
         @it("builds start/progress/audio payloads and paths")
         sub _()

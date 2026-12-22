@@ -1646,6 +1646,9 @@ sub sendPlaybackStart()
         return
     end if
     m.pending = "playbackStart"
+    if m.screen <> invalid
+        m.screen.busy = true
+    end if
     forced = Prairie.Playback.forcedPlayMethodFromStore(m.store)
     settings = Prairie.PlaybackSettings.load(m.store)
     body = Prairie.Playback.buildStartBody({
@@ -1666,7 +1669,7 @@ sub sendPlaybackStart()
         m.playbackAttemptId = invalid
     end if
     m.playbackRoute = "v2"
-    m.httpTask.request = Prairie.Api.buildRequest(Prairie.Api.sessionOptions(m.session), Prairie.Playback.startPath(), "POST", body)
+    m.httpTask.request = Prairie.Api.buildRequest(Prairie.Playback.streamStartOptions(m.session), Prairie.Playback.startPath(), "POST", body)
     m.httpTask.control = "RUN"
 end sub
 
@@ -1780,7 +1783,7 @@ sub startPlaybackTranscode(seekSeconds as dynamic, qualityId = invalid as dynami
         bodyInput.copyVideo = targets.copyVideo
     end if
     body = Prairie.Playback.buildTranscodeStartBody(bodyInput)
-    m.httpTask.request = Prairie.Api.buildRequest(Prairie.Api.sessionOptions(m.session), Prairie.Playback.legacyTranscodeStartPath(), "POST", body)
+    m.httpTask.request = Prairie.Api.buildRequest(Prairie.Playback.streamStartOptions(m.session), Prairie.Playback.legacyTranscodeStartPath(), "POST", body)
     m.httpTask.control = "RUN"
 end sub
 
@@ -2749,7 +2752,7 @@ sub onPlayerSeekRequested()
     end if
     m.pending = "seekReplan"
     body = Prairie.Playback.buildSeekReplanBody(m.playbackSession, m.screen.seekRequested)
-    m.httpTask.request = Prairie.Api.buildRequest(Prairie.Api.sessionOptions(m.session), Prairie.Playback.replanPath(m.playbackSession.session_id as string), "POST", body)
+    m.httpTask.request = Prairie.Api.buildRequest(Prairie.Playback.streamStartOptions(m.session), Prairie.Playback.replanPath(m.playbackSession.session_id as string), "POST", body)
     m.httpTask.control = "RUN"
 end sub
 
@@ -2801,7 +2804,7 @@ sub selectAudioTrack(index as integer)
         end if
         m.pendingQualityPreference = quality
         body = Prairie.Playback.buildAudioReplanBody(m.playbackSession, nextIndex, quality, m.screen.positionSeconds)
-        m.httpTask.request = Prairie.Api.buildRequest(Prairie.Api.sessionOptions(m.session), Prairie.Playback.replanPath(sid), "POST", body)
+        m.httpTask.request = Prairie.Api.buildRequest(Prairie.Playback.streamStartOptions(m.session), Prairie.Playback.replanPath(sid), "POST", body)
         m.httpTask.control = "RUN"
         return
     end if
@@ -2912,7 +2915,7 @@ sub applyPlayerQuality(requested as dynamic, persist as boolean)
         if sid = invalid or (sid as string).len() = 0
             return
         end if
-        m.httpTask.request = Prairie.Api.buildRequest(Prairie.Api.sessionOptions(m.session), Prairie.Playback.replanPath(sid as string), "POST", body)
+        m.httpTask.request = Prairie.Api.buildRequest(Prairie.Playback.streamStartOptions(m.session), Prairie.Playback.replanPath(sid as string), "POST", body)
         m.httpTask.control = "RUN"
         return
     end if
@@ -3130,7 +3133,8 @@ sub onHttpResponse()
     chainingCollections = pending = "collectionsLibraries" or pending = "libraryCollections"
     chainingDiscover = pending = "discoverProbe"
     chainingAuth = pending = "serverProbe" or pending = "deviceStart" or pending = "devicePoll" or pending = "sessionRefresh"
-    chainingQuality = pending = "qualityLadder"
+    ' The start that follows is the slow part: keep showing it as loading.
+    chainingQuality = pending = "qualityLadder" or pending = "playbackCapabilities"
     if m.screen <> invalid and m.screen.hasField("busy") and not chainingCollections and not chainingDiscover and not chainingAuth and not chainingQuality
         m.screen.busy = false
     end if
@@ -3214,6 +3218,9 @@ sub onHttpResponse()
         end if
         if (pending = "playbackStart" or pending = "playbackReplan") and m.playbackRoute = "v2" and (status = 404 or status = 405)
             m.playbackRoute = "v1"
+            if m.screen <> invalid
+                m.screen.busy = true
+            end if
             if pending = "playbackStart"
                 body = m.playbackStartBody
                 requestBody = ParseJson(body)
@@ -3221,11 +3228,11 @@ sub onHttpResponse()
                     m.playbackAttemptId = requestBody.playback_attempt_id as string
                 end if
                 m.pending = "playbackStart"
-                m.httpTask.request = Prairie.Api.buildRequest(Prairie.Api.sessionOptions(m.session), "/api/v1/playback/start", "POST", body)
+                m.httpTask.request = Prairie.Api.buildRequest(Prairie.Playback.streamStartOptions(m.session), "/api/v1/playback/start", "POST", body)
             else
                 m.pending = "playbackReplan"
                 body = Prairie.Playback.buildReplanBody(m.playbackSession, m.pendingQualityPreference, m.screen.positionSeconds)
-                m.httpTask.request = Prairie.Api.buildRequest(Prairie.Api.sessionOptions(m.session), Prairie.Playback.legacyReplanPath(m.playbackSession.session_id), "POST", body)
+                m.httpTask.request = Prairie.Api.buildRequest(Prairie.Playback.streamStartOptions(m.session), Prairie.Playback.legacyReplanPath(m.playbackSession.session_id), "POST", body)
             end if
             m.httpTask.control = "RUN"
             return
