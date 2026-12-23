@@ -50,6 +50,19 @@ namespace tests
             m.assertEqual(Prairie.Catalog.itemsFromResponse("nope").count(), 0)
         end sub
 
+        @it("leaves ebooks out but counts them as read")
+        sub _()
+            page = Prairie.Catalog.pageFromResponse({
+                items: [{ content_id: "1", type: "movie" }, { content_id: "2", type: "ebook" }, { content_id: "3", type: "audiobook" }]
+            })
+            m.assertEqual(page.items.count(), 2)
+            m.assertEqual(page.items[1].content_id, "3")
+            m.assertEqual(page.read, 3)
+            m.assertTrue(Prairie.Catalog.isEbook({ type: "Ebooks" }))
+            m.assertFalse(Prairie.Catalog.isEbook({ title: "No type" }))
+            m.assertFalse(Prairie.Catalog.isEbook("ebook"))
+        end sub
+
         @it("builds a catalog page with pagination metadata")
         sub _()
             page = Prairie.Catalog.pageFromResponse({

@@ -231,7 +231,27 @@ namespace Prairie.Catalog
     end function
 
     function itemsFromResponse(data as dynamic) as object
-        return arrayFromResponse(data, "items")
+        return withoutEbooks(arrayFromResponse(data, "items"))
+    end function
+
+    ' An ebook, or a library of them. A TV app has no reader, so they aren't
+    ' listed anywhere; audiobooks are.
+    function isEbook(entry as dynamic) as boolean
+        if type(entry) <> "roAssociativeArray" or entry.type = invalid
+            return false
+        end if
+        kind = LCase(entry.type.toStr().trim())
+        return kind = "ebook" or kind = "ebooks"
+    end function
+
+    function withoutEbooks(items as object) as object
+        kept = []
+        for each item in items
+            if not isEbook(item)
+                kept.push(item)
+            end if
+        end for
+        return kept
     end function
 
     ' v2 season and episode lists come wrapped in "items"; the older
@@ -252,10 +272,13 @@ namespace Prairie.Catalog
         return arrayFromResponse(data, "episodes")
     end function
 
-    ' Normalize a catalog page for browse / search / collection grids.
+    ' Normalize a catalog page for browse / search / collection grids. read
+    ' is how many titles the server sent, hidden ones too: the next page
+    ' starts after them.
     function pageFromResponse(data as dynamic) as object
         page = {
             items: [],
+            read: 0,
             has_more: false,
             snapshot: "",
             total: 0
@@ -264,6 +287,7 @@ namespace Prairie.Catalog
             return page
         end if
         page.items = itemsFromResponse(data)
+        page.read = arrayFromResponse(data, "items").count()
         if type(data) <> "roAssociativeArray"
             return page
         end if

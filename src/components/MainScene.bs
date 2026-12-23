@@ -56,6 +56,7 @@ sub init()
     m.session = Prairie.Session.loadSession(m.store)
     m.pinProfile = invalid
     m.catalogItems = []
+    m.catalogRead = 0
     m.catalogSnapshot = ""
     m.catalogHasMore = false
     m.browseLibrary = invalid
@@ -1934,7 +1935,7 @@ function buildCatalogQuery(append as boolean) as object
         limit: 48
     }
     if append
-        query.offset = m.catalogItems.count()
+        query.offset = m.catalogRead
         if m.catalogSnapshot.len() > 0
             query.snapshot = m.catalogSnapshot
         end if
@@ -3023,11 +3024,13 @@ end sub
 
 sub applyCatalogPage(page as object, append as boolean)
     if append
+        m.catalogRead = m.catalogRead + page.read
         for each item in page.items
             m.catalogItems.push(item)
         end for
     else
         m.catalogItems = page.items
+        m.catalogRead = page.read
     end if
     m.catalogHasMore = false
     if page.has_more = true
@@ -3044,6 +3047,10 @@ sub applyCatalogPage(page as object, append as boolean)
         m.screen.hasMore = m.catalogHasMore
         m.screen.busy = false
         m.screen.callFunc("focusDefault")
+        ' Everything on this page was hidden: read on.
+        if m.catalogHasMore and page.items.count() = 0 and page.read > 0
+            loadCatalogPage(true)
+        end if
     end if
 end sub
 
