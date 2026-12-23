@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!--
+  A Prairie button, as on Tizen/webOS (prairie_theme.dart ElevatedButton /
+  OutlinedButton) at 1.5x: 21 px corners, 33 px side padding, an optional
+  27 px icon, Sora 24.
+
+  - primary:   amber with dark text; focused, bright amber with a light border.
+  - secondary: dark glass with a faint light border; focused, light with an
+               amber ring and dark text.
+  - selected:  (secondary only) amber like a primary, for the chosen option
+               in a set (e.g. a setting's current value).
+
+  The button sizes itself to its label (or to minWidth); read `width` back.
+  It takes focus itself; the screen handles OK.
+-->
+<component name="PrairieButton" extends="Group">
+    <interface>
+        <field id="text" type="string" value="" onChange="layout" />
+        <field id="icon" type="string" value="" onChange="layout" />
+        <field id="primary" type="boolean" value="false" onChange="paint" />
+        <field id="selected" type="boolean" value="false" onChange="paint" />
+        <field id="compact" type="boolean" value="false" onChange="layout" />
+        <field id="minWidth" type="float" value="0" onChange="layout" />
+        <field id="width" type="float" value="0" />
+        <field id="height" type="float" value="72" />
+    </interface>
+    <script type="text/brightscript" uri="PrairieButton.bs" />
+    <script type="text/brightscript" uri="pkg:/components/Fonts.bs" />
+    <children>
+        <Poster id="fill" uri="pkg:/images/ui/fill-r21.9.png" />
+        <Poster id="edge" uri="pkg:/images/ui/outline-r21.9.png" />
+        <Poster id="glyph" width="27" height="27" />
+        <Label id="label" vertAlign="center" />
+    </children>
+</component>

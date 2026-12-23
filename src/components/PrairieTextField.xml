@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!--
+  A text field that takes focus in place of its TextEditBox. A focused
+  TextEditBox handles the d-pad and OK itself, so arrow keys never reach the
+  screen; this wrapper is what gets focus, shows a focus ring, and the screen
+  opens the keyboard (KeyboardInput.bs) on OK.
+
+  Drawn as the Tizen/webOS input (prairie_theme.dart InputDecoration) at
+  1.5x: filled bgSoft, 21 px corners, no border; focused, a 4.5 px amber
+  ring. The TextEditBox's own background is cleared so the fill shows. The
+  field is 72 tall.
+-->
+<component name="PrairieTextField" extends="Group">
+    <interface>
+        <field id="text" type="string" alias="box.text" />
+        <field id="hintText" type="string" alias="box.hintText" />
+        <field id="secureMode" type="boolean" alias="box.secureMode" />
+        <field id="maxTextLength" type="integer" alias="box.maxTextLength" />
+        <field id="width" type="float" value="400" onChange="onWidth" />
+    </interface>
+    <script type="text/brightscript" uri="PrairieTextField.bs" />
+    <children>
+        <Poster id="fill" uri="pkg:/images/ui/fill-r21.9.png" height="72" blendColor="0x222B38FF" />
+        <TextEditBox id="box" backgroundUri="pkg:/images/ui/clear-field.9.png" textColor="0xF3EFE6FF" hintTextColor="0x9AA3B2FF" />
+        <Poster id="ring" uri="pkg:/images/ui/outline-r21.9.png" height="72" blendColor="0xF0C574FF" visible="false" />
+    </children>
+</component>

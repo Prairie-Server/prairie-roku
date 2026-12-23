@@ -1,0 +1,120 @@
+import "pkg:/source/lib/Theme.bs"
+
+sub init()
+    m.colors = Prairie.Theme.colors()
+    m.fill = m.top.findNode("fill")
+    m.edge = m.top.findNode("edge")
+    m.glyph = m.top.findNode("glyph")
+    m.label = m.top.findNode("label")
+    m.top.focusable = true
+    m.top.observeField("focusedChild", "paint")
+    layout()
+end sub
+
+' Compact buttons (chips, small actions) are 57 tall with Sora 21.
+sub layout()
+    compact = m.top.compact
+    height = 72
+    fontSize = 24
+    pad = 33
+    if compact
+        height = 57
+        fontSize = 21
+        pad = 24
+    end if
+    m.label.font = prairieFont(fontSize)
+    m.label.text = m.top.text
+    m.label.height = height
+    hasIcon = m.top.icon.len() > 0
+    m.glyph.visible = hasIcon
+    x = pad
+    if hasIcon
+        m.glyph.uri = "pkg:/images/icons/" + m.top.icon + ".png"
+        m.glyph.translation = [pad, Int((height - 27) / 2)]
+        x = pad + 27 + 12
+    end if
+    m.label.translation = [x, 0]
+    m.label.width = 0
+    if hasIcon and m.top.text.len() = 0
+        ' Icon-only: a square button with the icon centred.
+        m.label.visible = false
+        m.glyph.translation = [Int((height - 27) / 2), Int((height - 27) / 2)]
+        setSize(height, height)
+        return
+    end if
+    m.label.visible = true
+    textWidth = m.label.boundingRect().width
+    width = x + textWidth + pad
+    if width < m.top.minWidth
+        width = m.top.minWidth
+        ' Centre icon and text when the button is wider than its content.
+        shift = Int((width - (x + textWidth + pad)) / 2)
+        m.label.translation = [x + shift, 0]
+        if hasIcon
+            m.glyph.translation = [pad + shift, Int((height - 27) / 2)]
+        end if
+    end if
+    setSize(width, height)
+end sub
+
+sub setSize(width as float, height as float)
+    m.fill.width = width
+    m.fill.height = height
+    m.edge.width = width
+    m.edge.height = height
+    m.top.width = width
+    m.top.height = height
+    paint()
+end sub
+
+function iconOnly() as boolean
+    return m.top.icon.len() > 0 and m.top.text.len() = 0
+end function
+
+sub paint()
+    focused = m.top.hasFocus()
+    amber = m.top.primary or m.top.selected
+    if iconOnly() and not amber
+        ' Icon buttons (IconButton theme): an amber glyph on nothing; focused,
+        ' a light fill with an amber ring (the glyph stays amber).
+        m.fill.blendColor = m.colors.ink
+        m.fill.opacity = 0
+        m.edge.opacity = 0
+        if focused
+            m.fill.opacity = 1
+            m.edge.blendColor = m.colors.ring
+            m.edge.opacity = 1
+        end if
+        m.glyph.blendColor = m.colors.amber
+        return
+    end if
+    if amber
+        m.fill.opacity = 1
+        if focused
+            m.fill.blendColor = m.colors.amberBright
+            m.edge.blendColor = m.colors.ink
+            m.edge.opacity = 1
+        else
+            m.fill.blendColor = m.colors.amber
+            m.edge.opacity = 0
+        end if
+        setInk(m.colors.bg)
+    else if focused
+        m.fill.blendColor = m.colors.ink
+        m.fill.opacity = 1
+        m.edge.blendColor = m.colors.ring
+        m.edge.opacity = 1
+        setInk(m.colors.bg)
+    else
+        m.fill.blendColor = "0x0A0C10FF"
+        m.fill.opacity = 0.55
+        m.edge.blendColor = m.colors.ink
+        m.edge.opacity = 0.24
+        setInk(m.colors.ink)
+    end if
+end sub
+
+sub setInk(color as string)
+    m.label.color = color
+    m.glyph.blendColor = color
+end sub

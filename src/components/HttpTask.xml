@@ -1,8 +1,20 @@
 <?xml version="1.0" encoding="utf-8" ?>
 <component name="HttpTask" extends="Task">
     <interface>
-        <field id="request" type="assocarray" />
-        <field id="response" type="assocarray" />
+        <!-- alwaysNotify: the same request twice in a row (a retry) must run twice. -->
+        <field id="request" type="assocarray" alwaysNotify="true" />
+        <!-- alwaysNotify: two identical results in a row (e.g. two timeouts) must
+             both reach the observer, or a chain of requests stalls. -->
+        <field id="response" type="assocarray" alwaysNotify="true" />
+        <!-- A persistent task keeps running and serves each new request as it is
+             set. Callers chain requests from their response observer, which runs
+             while the task is still finishing; control = "RUN" is ignored then,
+             so a one-shot task would stall the chain. One-off tasks leave this
+             false so their thread ends after the request. -->
+        <field id="persistent" type="boolean" value="false" />
+        <!-- Persistent only: send every request in order instead of letting
+             the newest replace the rest (see HttpTask.bs serveRequests). -->
+        <field id="everyRequest" type="boolean" value="false" />
     </interface>
     <script type="text/brightscript" uri="HttpTask.bs" />
 </component>

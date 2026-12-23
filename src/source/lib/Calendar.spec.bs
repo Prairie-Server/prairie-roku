@@ -31,8 +31,8 @@ namespace tests
             m.assertEqual(Prairie.Calendar.dayOfWeek(Prairie.Calendar.parseDate("2026-01-04")), 0)
             m.assertEqual(Prairie.Calendar.dayLabel("2026-11-03", "2026-11-03"), "Today")
             m.assertEqual(Prairie.Calendar.dayLabel("2026-11-04", "2026-11-03"), "Tomorrow")
-            m.assertEqual(Prairie.Calendar.dayLabel("2026-11-05", "2026-11-03"), "Thu, Nov 5")
-            m.assertEqual(Prairie.Calendar.dayLabel("2026-11-07", ""), "Sat, Nov 7")
+            m.assertEqual(Prairie.Calendar.dayLabel("2026-11-05", "2026-11-03"), "Thursday, Nov 5")
+            m.assertEqual(Prairie.Calendar.dayLabel("2026-11-07", ""), "Saturday, Nov 7")
             m.assertEqual(Prairie.Calendar.dayLabel("bad", "2026-11-03"), "")
         end sub
 
@@ -50,6 +50,18 @@ namespace tests
             m.assertEqual(Prairie.Calendar.eventCaption(premiere), "Season 2 · NEW SEASON")
             m.assertEqual(Prairie.Calendar.eventCaption({ type: "movie" }), "")
             m.assertEqual(Prairie.Calendar.eventCaption({}), "")
+        end sub
+
+        @it("labels cards with the episode code, title and badges")
+        sub _()
+            episode = { season_number: 2, episode_number: 1, episode_title: " Pilot ", badges: ["season_premiere", "digital", "finale"] }
+            m.assertEqual(Prairie.Calendar.episodeLabel(episode), "S02E01 · Pilot")
+            m.assertEqual(Prairie.Calendar.episodeLabel({ season_number: 12, episode_number: 3 }), "S12E03")
+            m.assertEqual(Prairie.Calendar.episodeLabel({ episode_number: 3, episode_title: "Only title" }), "Only title")
+            m.assertEqual(Prairie.Calendar.episodeLabel({}), "")
+            m.assertEqual(Prairie.Calendar.badgeLabels(episode), ["NEW SEASON", "FINALE"])
+            m.assertEqual(Prairie.Calendar.badgeLabels({ badges: "junk" }).count(), 0)
+            m.assertEqual(Prairie.Calendar.badgeLabels({}).count(), 0)
         end sub
 
         @it("opens episodes on their series and movies on themselves")
@@ -80,6 +92,11 @@ namespace tests
             m.assertEqual(rows[0].items[0].title, "Show · S1 · E1 · PREMIERE")
             m.assertEqual(rows[0].items[0].poster_url, "https://p")
             m.assertTrue(rows[0].items[0].watched)
+            m.assertEqual(rows[0].items[0].card_title, "Show")
+            m.assertEqual(rows[0].items[0].subtitle, "S01E01")
+            m.assertEqual(rows[0].items[0].badges, ["PREMIERE"])
+            m.assertEqual(rows[0].items[1].card_title, "Film")
+            m.assertEqual(rows[0].items[1].subtitle, "")
             m.assertEqual(rows[0].items[1].title, "Film")
             m.assertEqual(Prairie.Calendar.rowsFromResponse(invalid, "").count(), 0)
         end sub

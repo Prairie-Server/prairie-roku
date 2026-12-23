@@ -47,5 +47,49 @@ namespace tests
             m.assertInvalid(Prairie.DetailChain.back(invalid))
         end sub
 
+        @describe("episode pages")
+        @it("goes back to the series, its season and the episode")
+        sub _()
+            page = { contentId: "show", backRoute: "home", chain: invalid }
+            origin = Prairie.DetailChain.openEpisode({ seriesId: "old" }, page, 2, "ep3")
+            m.assertEqual(origin.seriesId, "show")
+            m.assertEqual(origin.backRoute, "home")
+            m.assertEqual(origin.season, 2)
+            m.assertEqual(origin.episodeId, "ep3")
+            m.assertInvalid(origin.outer)
+        end sub
+
+        @it("keeps the first episode's way back when another series was opened from it")
+        sub _()
+            first = Prairie.DetailChain.openEpisode(invalid, { contentId: "a", backRoute: "home", chain: invalid }, 1, "a1")
+            pick = Prairie.DetailChain.pick(invalid, "a1", "series", "b")
+            second = Prairie.DetailChain.openEpisode(first, { contentId: "b", backRoute: pick.backRoute, chain: pick.chain }, 1, "b1")
+            m.assertEqual(second.outer.seriesId, "a")
+            m.assertEqual(second.chain.originId, "a1")
+        end sub
+
+        @it("follows the episode watched last, within the same series")
+        sub _()
+            detail = { type: "episode", series_id: "show" }
+            nextUp = { contentId: "ep4", watch: { type: "episode", series_id: "show" } }
+            m.assertEqual(Prairie.DetailChain.afterPlayer("ep3", detail, nextUp), "ep4")
+            m.assertEqual(Prairie.DetailChain.afterPlayer("show", { type: "series" }, nextUp), "show")
+            trailer = { contentId: "t1", watch: { type: "extra" } }
+            m.assertEqual(Prairie.DetailChain.afterPlayer("ep3", detail, trailer), "ep3")
+            other = { contentId: "x1", watch: { type: "episode", series_id: "other" } }
+            m.assertEqual(Prairie.DetailChain.afterPlayer("ep3", detail, other), "ep3")
+            m.assertEqual(Prairie.DetailChain.afterPlayer("ep3", invalid, invalid), "ep3")
+        end sub
+
+        @it("opens on the season asked for, else the first")
+        sub _()
+            seasons = [{ season_number: 1 }, { season_number: 2 }]
+            m.assertEqual(Prairie.DetailChain.startSeason(seasons, 2), 2)
+            m.assertEqual(Prairie.DetailChain.startSeason(seasons, 7), 1)
+            m.assertEqual(Prairie.DetailChain.startSeason(seasons, -1), 1)
+            m.assertEqual(Prairie.DetailChain.startSeason([], 1), -1)
+            m.assertEqual(Prairie.DetailChain.startSeason(invalid, 1), -1)
+        end sub
+
     end class
 end namespace

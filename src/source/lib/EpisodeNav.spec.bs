@@ -1,0 +1,109 @@
+namespace tests
+    @suite("Prairie.EpisodeNav")
+    class EpisodeNavSuite extends rooibos.BaseTestSuite
+
+        @describe("values")
+        @it("reads numbers and ids as numbers or text")
+        sub _()
+            m.assertEqual(Prairie.EpisodeNav.wholeNumber(3), 3)
+            m.assertEqual(Prairie.EpisodeNav.wholeNumber(2.0), 2)
+            m.assertEqual(Prairie.EpisodeNav.wholeNumber(" 4 "), 4)
+            m.assertEqual(Prairie.EpisodeNav.wholeNumber(""), -1)
+            m.assertEqual(Prairie.EpisodeNav.wholeNumber("4a"), -1)
+            m.assertEqual(Prairie.EpisodeNav.wholeNumber(invalid), -1)
+            m.assertEqual(Prairie.EpisodeNav.textValue(" ab "), "ab")
+            m.assertEqual(Prairie.EpisodeNav.textValue(12), "12")
+            m.assertEqual(Prairie.EpisodeNav.textValue(invalid), "")
+        end sub
+
+        @describe("launchContext")
+        @it("needs a series, a season and a content id")
+        sub _()
+            ctx = Prairie.EpisodeNav.launchContext({ series_id: "s1", season_number: 2 }, "e5")
+            m.assertEqual(ctx.seriesId, "s1")
+            m.assertEqual(ctx.seasonNumber, 2)
+            m.assertEqual(ctx.contentId, "e5")
+            fromWatch = Prairie.EpisodeNav.launchContext({ series_id: "s1", season_number: "0", content_id: "e1" }, invalid)
+            m.assertEqual(fromWatch.contentId, "e1")
+            m.assertEqual(fromWatch.seasonNumber, 0)
+            m.assertInvalid(Prairie.EpisodeNav.launchContext(invalid, "e5"))
+            m.assertInvalid(Prairie.EpisodeNav.launchContext({ season_number: 2 }, "e5"))
+            m.assertInvalid(Prairie.EpisodeNav.launchContext({ series_id: "s1" }, "e5"))
+            m.assertInvalid(Prairie.EpisodeNav.launchContext({ series_id: "s1", season_number: 1 }, ""))
+        end sub
+
+        @describe("seasonsToLoad")
+        @it("adds the nearest regular seasons around the current one")
+        sub _()
+            seasons = [
+                { season_number: 0 },
+                { season_number: 1 },
+                { season_number: 3 },
+                { season_number: 4 },
+                { season_number: 6, is_specials: true },
+                "bogus"
+            ]
+            m.assertEqual(FormatJson(Prairie.EpisodeNav.seasonsToLoad(seasons, 3)), "[3,1,4]")
+            m.assertEqual(FormatJson(Prairie.EpisodeNav.seasonsToLoad(seasons, 4)), "[4,3]")
+            m.assertEqual(FormatJson(Prairie.EpisodeNav.seasonsToLoad(seasons, 1)), "[1,3]")
+            ' The specials season stays on its own.
+            m.assertEqual(FormatJson(Prairie.EpisodeNav.seasonsToLoad(seasons, 0)), "[0]")
+            m.assertEqual(FormatJson(Prairie.EpisodeNav.seasonsToLoad(invalid, 2)), "[2]")
+            ' A season missing from the list still gets neighbours.
+            m.assertEqual(FormatJson(Prairie.EpisodeNav.seasonsToLoad(seasons, 2)), "[2,1,3]")
+        end sub
+
+        @describe("episodeRefs and neighbours")
+        @it("merges playable episodes in airing order")
+        sub _()
+            lists = [
+                {
+                    season: 2,
+                    episodes: [
+                        { content_id: "b2", title: "Two", season_number: 2, episode_number: 2 },
+                        { content_id: "b1", title: " One ", episode_number: 1 },
+                        { content_id: "bx", season_number: 2, episode_number: 3, files: [{ unreadable: true }] },
+                        { content_id: "by", season_number: 2, episode_number: 4, files: [{ id: 1 }] },
+                        { content_id: "", season_number: 2, episode_number: 9 },
+                        { content_id: "bz", season_number: 2 },
+                        "bogus"
+                    ]
+                },
+                {
+                    season: 1,
+                    episodes: [
+                        { content_id: "a9", season_number: 1, episode_number: 9, title: 5 },
+                        { content_id: "b2", season_number: 2, episode_number: 2 }
+                    ]
+                },
+                { season: 3 },
+                "bogus"
+            ]
+            refs = Prairie.EpisodeNav.episodeRefs(lists)
+            m.assertEqual(refs.count(), 4)
+            m.assertEqual(refs[0].contentId, "a9")
+            m.assertEqual(refs[0].title, "")
+            m.assertEqual(refs[1].contentId, "b1")
+            m.assertEqual(refs[1].title, "One")
+            m.assertEqual(refs[1].seasonNumber, 2)
+            m.assertEqual(refs[2].contentId, "b2")
+            m.assertEqual(refs[3].contentId, "by")
+            m.assertEqual(Prairie.EpisodeNav.neighbor(refs, "b1", -1).contentId, "a9")
+            m.assertEqual(Prairie.EpisodeNav.neighbor(refs, "b1", 1).contentId, "b2")
+            m.assertInvalid(Prairie.EpisodeNav.neighbor(refs, "a9", -1))
+            m.assertInvalid(Prairie.EpisodeNav.neighbor(refs, "by", 1))
+            m.assertInvalid(Prairie.EpisodeNav.neighbor(refs, "zz", 1))
+            m.assertInvalid(Prairie.EpisodeNav.neighbor(invalid, "a9", 1))
+            m.assertEqual(Prairie.EpisodeNav.episodeRefs(invalid).count(), 0)
+            m.assertEqual(Prairie.EpisodeNav.episodeCode(refs[2]), "S2 · E2")
+        end sub
+
+        @it("treats payloads without files as playable")
+        sub _()
+            m.assertTrue(Prairie.EpisodeNav.isPlayable({}))
+            m.assertFalse(Prairie.EpisodeNav.isPlayable({ files: [] }))
+            m.assertTrue(Prairie.EpisodeNav.isPlayable({ files: [{ unreadable: true }, { unreadable: false }] }))
+        end sub
+
+    end class
+end namespace

@@ -1,4 +1,17 @@
 <?xml version="1.0" encoding="utf-8" ?>
+<!--
+  Item detail, as on Tizen/webOS (screens/item_detail_screen.dart) at 1.5x.
+  One scrolling page:
+  - hero (720 tall): backdrop under a left-to-right scrim, Back pill, poster
+    (240 x 360) and the text column top-aligned 30 px under Back: type · genres, logo or
+    title, tagline, facts (content rating box · year · runtime · IMDb · 4K ·
+    HDR), ratings, overview (4 lines), Directed / Created by, Starring, then
+    the actions (Play, Watched, Rate, Box set);
+  - series: season chips and a grid of episode stills;
+  - rows: Cast, Trailers & Extras, More like this;
+  - Details table.
+  The page scrolls so the focused part sits near the top.
+-->
 <component name="ItemDetailScreen" extends="Group">
     <interface>
         <field id="detail" type="assocarray" />
@@ -10,6 +23,10 @@
         <field id="busy" type="bool" value="false" />
         <field id="errorText" type="string" value="" />
         <field id="playRequested" type="assocarray" />
+        <!-- An episode picked from the grid: opens its page. -->
+        <field id="episodeSelected" type="string" value="" alwaysNotify="true" />
+        <!-- Season to show first; set before seasons. -->
+        <field id="startSeason" type="int" value="-1" />
         <field id="seasonSelected" type="int" value="-1" alwaysNotify="true" />
         <field id="userRating" type="int" value="0" />
         <field id="rateRequested" type="boolean" value="false" alwaysNotify="true" />
@@ -20,179 +37,112 @@
         <field id="boxSet" type="assocarray" />
         <field id="boxSetRequested" type="boolean" value="false" alwaysNotify="true" />
         <field id="backRequested" type="boolean" value="false" alwaysNotify="true" />
+        <!-- Set by MainScene: { startOver, audioLabel, subtitleLabel, showVersion,
+             favorite, watchlist, collections, techSummary }. -->
+        <field id="options" type="assocarray" />
+        <!-- favorite, watchlist, collection, audio, subtitles, version. -->
+        <field id="actionRequested" type="string" value="" alwaysNotify="true" />
+        <!-- The title Play would start (a movie, or a series' next-up episode). -->
+        <field id="playTarget" type="string" value="" />
+        <field id="noticeText" type="string" value="" alwaysNotify="true" />
         <function name="focusDefault" />
+        <function name="focusEpisode" />
     </interface>
     <script type="text/brightscript" uri="ItemDetailScreen.bs" />
+    <script type="text/brightscript" uri="pkg:/components/Fonts.bs" />
     <children>
-        <Rectangle id="backdrop" width="1920" height="1080" color="0x141820FF" />
-        <Poster id="heroArt" width="1920" height="1080" translation="[0,0]" opacity="0.35" />
+        <Poster id="backdrop" uri="pkg:/images/ui/page-bg.png" width="1920" height="1080" />
+
         <Group id="page">
-        <Label
-            id="eyebrow"
-            text=""
-            translation="[80, 60]"
-            color="0xE0A84AFF"
-            font="font:SmallBoldSystemFont"
-        />
-        <Label
-            id="title"
-            text=""
-            translation="[80, 110]"
-            width="1400"
-            height="120"
-            wrap="true"
-            color="0xF3EFE6FF"
-            font="font:LargeBoldSystemFont"
-        />
-        <Label
-            id="meta"
-            text=""
-            translation="[80, 250]"
-            width="1200"
-            color="0x9AA3B2FF"
-            font="font:MediumSystemFont"
-        />
-        <Label
-            id="overview"
-            text=""
-            translation="[80, 320]"
-            width="1100"
-            height="220"
-            wrap="true"
-            color="0xF3EFE6FF"
-            font="font:MediumSystemFont"
-        />
-        <Label
-            id="errorLabel"
-            text=""
-            translation="[80, 560]"
-            width="1400"
-            color="0xE07070FF"
-            font="font:SmallSystemFont"
-        />
-        <Rectangle id="playBg" translation="[80, 620]" width="280" height="64" color="0xE0A84AFF" focusable="true" visible="false">
-            <Label
-                id="playLabel"
-                text="▶ Play"
-                width="280"
-                height="64"
-                horizAlign="center"
-                vertAlign="center"
-                color="0x141820FF"
-                font="font:MediumBoldSystemFont"
+            <Rectangle id="heroBase" width="1920" height="720" color="0x1C2430FF" />
+            <Poster id="heroArt" width="1920" height="720" loadDisplayMode="scaleToZoom" />
+            <Poster uri="pkg:/images/ui/detail-shade.png" width="1920" height="720" loadDisplayMode="scaleToFill" />
+
+            <PrairieButton id="backButton" translation="[36, 36]" compact="true" icon="arrow-left" text="Back" />
+
+            <Group id="posterGroup" translation="[36, 123]" visible="false">
+                <Poster uri="pkg:/images/ui/shadow-r24.9.png" translation="[-64, -37]" width="368" height="488" opacity="0.8" />
+                <MaskGroup maskUri="pkg:/images/ui/mask-detail-poster.png" maskSize="[240, 360]">
+                    <Rectangle width="240" height="360" color="0x222B38FF" />
+                    <Poster id="detailPoster" width="240" height="360" loadDisplayMode="scaleToZoom" />
+                </MaskGroup>
+            </Group>
+
+            <LayoutGroup id="heroText" translation="[306, 123]" layoutDirection="vert" vertAlignment="top" itemSpacings="[9, 9, 6, 9, 9, 18, 12, 6, 24]">
+                <Label id="sources" color="0xE0A84AFF" />
+                <Poster id="logo" width="720" height="96" loadDisplayMode="scaleToFit" visible="false" />
+                <Label id="title" width="1300" wrap="true" maxLines="2" color="0xF3EFE6FF" />
+                <Label id="tagline" width="1300" color="0xE0A84AFF" />
+                <LayoutGroup id="factsRow" layoutDirection="horiz" itemSpacings="[12]" vertAlignment="center">
+                    <Group id="ratingBox">
+                        <Poster id="ratingBoxEdge" uri="pkg:/images/ui/outline-r15.9.png" height="33" blendColor="0xF3EFE6FF" opacity="0.35" />
+                        <Label id="ratingBoxText" translation="[9, 0]" height="33" vertAlign="center" color="0xF3EFE6FF" />
+                    </Group>
+                    <Label id="facts" color="0x9AA3B2FF" />
+                </LayoutGroup>
+                <Label id="ratings" width="1300" color="0x9AA3B2FF" />
+                <Label id="overview" width="1230" wrap="true" maxLines="3" lineSpacing="8" color="0x9AA3B2FF" />
+                <Label id="crew" width="1300" color="0x9AA3B2FF" />
+                <Label id="starring" width="1300" color="0x9AA3B2FF" />
+                <LayoutGroup id="actions" layoutDirection="horiz" itemSpacings="[18]">
+                    <PrairieButton id="playButton" primary="true" icon="play" text="Play" />
+                    <PrairieButton id="startOverButton" icon="start-over" text="Start Over" visible="false" />
+                    <PrairieButton id="audioButton" icon="audio" visible="false" />
+                    <PrairieButton id="subtitleButton" icon="subtitles" visible="false" />
+                    <PrairieButton id="favoriteButton" icon="heart" />
+                    <PrairieButton id="watchlistButton" icon="bookmark" />
+                    <PrairieButton id="watchedButton" icon="ring" />
+                    <PrairieButton id="collectionButton" icon="collection-add" visible="false" />
+                    <PrairieButton id="rateButton" icon="star" text="Rate" />
+                    <PrairieButton id="versionButton" icon="version" text="Version" visible="false" />
+                    <PrairieButton id="boxSetButton" icon="box-set" text="Box set" visible="false" />
+                </LayoutGroup>
+                <Label id="techLine" color="0x9AA3B2FF" visible="false" />
+            </LayoutGroup>
+
+            <LayoutGroup id="seasonRow" translation="[36, 768]" layoutDirection="horiz" itemSpacings="[12]" visible="false" />
+
+            <MarkupGrid
+                id="episodeGrid"
+                translation="[24, 831]"
+                itemComponentName="EpisodeTile"
+                itemSize="[374, 390]"
+                itemSpacing="[0, 0]"
+                numColumns="5"
+                numRows="2"
+                drawFocusFeedback="false"
+                vertFocusAnimationStyle="fixedFocus"
+                visible="false"
             />
-        </Rectangle>
-        <Rectangle id="rateBg" translation="[380, 620]" width="280" height="64" color="0x232A36FF" focusable="true">
-            <Label
-                id="rateLabel"
-                text="☆ Rate"
-                width="280"
-                height="64"
-                horizAlign="center"
-                vertAlign="center"
-                color="0xF3EFE6FF"
-                font="font:MediumBoldSystemFont"
+
+            <RowList
+                id="rails"
+                translation="[24, 768]"
+                itemComponentName="HomeCard"
+                itemSize="[1872, 462]"
+                numRows="2"
+                itemSpacing="[0, 96]"
+                showRowLabel="[true]"
+                rowLabelOffset="[[12, 18]]"
+                rowLabelColor="0xF3EFE6FF"
+                drawFocusFeedback="false"
+                vertFocusAnimationStyle="fixedFocus"
+                rowFocusAnimationStyle="floatingFocus"
+                visible="false"
             />
-        </Rectangle>
-        <Rectangle id="watchedBg" translation="[680, 620]" width="380" height="64" color="0x232A36FF" focusable="true">
-            <Label
-                id="watchedLabel"
-                text="✓ Mark as Watched"
-                width="380"
-                height="64"
-                horizAlign="center"
-                vertAlign="center"
-                color="0xF3EFE6FF"
-                font="font:MediumBoldSystemFont"
-            />
-        </Rectangle>
-        <Rectangle id="boxSetBg" translation="[1080, 620]" width="460" height="64" color="0x232A36FF" focusable="true" visible="false">
-            <Label
-                id="boxSetLabel"
-                text="Box Set"
-                width="440"
-                height="64"
-                translation="[10, 0]"
-                horizAlign="center"
-                vertAlign="center"
-                color="0xF3EFE6FF"
-                font="font:MediumBoldSystemFont"
-            />
-        </Rectangle>
-        <Label
-            id="seasonsTitle"
-            text="Seasons"
-            translation="[80, 720]"
-            color="0xE0A84AFF"
-            font="font:SmallBoldSystemFont"
-            visible="false"
-        />
-        <RowList
-            id="seasonList"
-            translation="[40, 760]"
-            itemSize="[1840, 90]"
-            rowItemSize="[[180, 70]]"
-            numRows="1"
-            itemSpacing="[16, 0]"
-            showRowLabel="[false]"
-            drawFocusFeedback="true"
-            visible="false"
-        />
-        <RowList
-            id="episodeList"
-            translation="[80, 870]"
-            itemComponentName="EpisodeCard"
-            itemSize="[1760, 160]"
-            rowItemSize="[[420, 140]]"
-            numRows="1"
-            itemSpacing="[20, 0]"
-            rowItemSpacing="[[32, 0]]"
-            showRowLabel="[false]"
-            drawFocusFeedback="false"
-            visible="false"
-        />
-        <Label
-            id="similarTitle"
-            text="More Like This"
-            translation="[80, 730]"
-            color="0xE0A84AFF"
-            font="font:SmallBoldSystemFont"
-            visible="false"
-        />
-        <RowList
-            id="similarList"
-            translation="[80, 780]"
-            itemComponentName="PosterCard"
-            itemSize="[1760, 280]"
-            rowItemSize="[[150, 265]]"
-            numRows="1"
-            itemSpacing="[0, 0]"
-            rowItemSpacing="[[28, 0]]"
-            showRowLabel="[false]"
-            drawFocusFeedback="false"
-            visible="false"
-        />
-        <Label
-            id="trailersTitle"
-            text="Trailers &amp; Extras"
-            translation="[80, 1090]"
-            color="0xE0A84AFF"
-            font="font:SmallBoldSystemFont"
-            visible="false"
-        />
-        <RowList
-            id="trailerList"
-            translation="[80, 1140]"
-            itemComponentName="PosterCard"
-            itemSize="[1760, 240]"
-            rowItemSize="[[320, 220]]"
-            numRows="1"
-            itemSpacing="[0, 0]"
-            rowItemSpacing="[[28, 0]]"
-            showRowLabel="[false]"
-            drawFocusFeedback="false"
-            visible="false"
-        />
+
+            <Group id="details" visible="false">
+                <Label id="detailsTitle" text="Details" color="0xF3EFE6FF" />
+                <Label id="detailsInfo" text="Info" translation="[0, 51]" color="0x9AA3B2FF" />
+                <Group id="detailsTable" translation="[0, 93]" />
+            </Group>
         </Group>
+
+        <Label id="errorLabel" text="" translation="[36, 1020]" width="1848" color="0xE07070FF" />
+
+        <Animation id="pageMotion" duration="0.2" easeFunction="outQuad">
+            <Vector2DFieldInterpolator id="pageMove" fieldToInterp="page.translation" key="[0.0, 1.0]" />
+        </Animation>
+        <Timer id="noticeTimer" duration="4" />
     </children>
 </component>

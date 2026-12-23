@@ -1,0 +1,115 @@
+' Button icons. Roku's system fonts have no symbol glyphs (they draw as empty
+' boxes), so each button gets a white PNG from pkg:/images/icons/ at its left
+' edge, tinted to the label's colour, with the label centred in the space to
+' its right. The tint follows the label's colour as focus changes.
+'
+' A button is a Rectangle whose first child is its Label.
+
+const BUTTON_ICON_PAD = 18
+const BUTTON_ICON_GAP = 10
+
+sub setButtonIcon(button as object, icon as string)
+    if button = invalid
+        return
+    end if
+    ' findNode() searches the whole component, so look only at this button.
+    poster = buttonIconPoster(button)
+    if poster = invalid
+        poster = button.createChild("Poster")
+        poster.id = "buttonIcon"
+        poster.loadDisplayMode = "scaleToFit"
+        label = button.getChild(0)
+        label.observeFieldScoped("color", "onButtonIconLabelColor")
+        label.observeFieldScoped("isTextEllipsized", "onButtonIconLabelEllipsized")
+        addButtonFocusRing(button)
+    end if
+    poster.uri = "pkg:/images/icons/" + icon + ".png"
+    layoutButtonIcon(button, poster)
+end sub
+
+function buttonIconPoster(button as object) as object
+    for i = 1 to button.getChildCount() - 1
+        child = button.getChild(i)
+        if child.id = "buttonIcon"
+            return child
+        end if
+    end for
+    return invalid
+end function
+
+sub onButtonIconLabelColor(event as object)
+    label = event.getRoSGNode()
+    if label = invalid
+        return
+    end if
+    poster = buttonIconPoster(label.getParent())
+    if poster <> invalid
+        poster.blendColor = label.color
+    end if
+end sub
+
+' Focus ring: a light frame drawn behind the button while it has focus, so
+' the d-pad position is always visible. It leaves the button's own colours
+' alone (a primary button is amber whether focused or not, and some screens
+' colour buttons by state).
+sub addButtonFocusRing(button as object)
+    parent = button.getParent()
+    if parent = invalid
+        return
+    end if
+    ring = CreateObject("roSGNode", "Rectangle")
+    ring.color = "0xF3EFE6FF"
+    ring.visible = false
+    index = 0
+    for i = 0 to parent.getChildCount() - 1
+        if parent.getChild(i).isSameNode(button)
+            index = i
+        end if
+    end for
+    parent.insertChild(ring, index)
+    button.addField("focusRing", "node", false)
+    button.focusRing = ring
+    button.observeFieldScoped("focusedChild", "onButtonFocusChanged")
+end sub
+
+sub onButtonFocusChanged(event as object)
+    button = event.getRoSGNode()
+    ring = button.focusRing
+    if ring = invalid
+        return
+    end if
+    focused = button.hasFocus()
+    if focused
+        origin = button.translation
+        ring.translation = [origin[0] - 6, origin[1] - 6]
+        ring.width = button.width + 12
+        ring.height = button.height + 12
+    end if
+    ring.visible = focused
+end sub
+
+' A label that doesn't fit beside its icon drops to the small font rather
+' than ending in "…".
+sub onButtonIconLabelEllipsized(event as object)
+    label = event.getRoSGNode()
+    if label <> invalid and label.isTextEllipsized = true
+        label.font = "font:SmallSystemFont"
+    end if
+end sub
+
+sub layoutButtonIcon(button as object, poster as object)
+    label = button.getChild(0)
+    size = 32
+    if button.height < 60
+        size = 28
+    end if
+    left = BUTTON_ICON_PAD + size + BUTTON_ICON_GAP
+    poster.width = size
+    poster.height = size
+    poster.translation = [BUTTON_ICON_PAD, Int((button.height - size) / 2)]
+    poster.blendColor = label.color
+    label.translation = [left, 0]
+    label.width = button.width - left - BUTTON_ICON_PAD
+    label.height = button.height
+    label.horizAlign = "center"
+end sub

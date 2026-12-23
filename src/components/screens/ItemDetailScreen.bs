@@ -3,214 +3,390 @@ import "pkg:/source/lib/ArtworkUrl.bs"
 import "pkg:/source/lib/ApiClient.bs"
 import "pkg:/source/lib/Catalog.bs"
 import "pkg:/source/lib/WatchedState.bs"
-import "pkg:/source/lib/BoxSets.bs"
+import "pkg:/source/lib/HomeCards.bs"
+import "pkg:/source/lib/DetailFacts.bs"
+
+' Page layout (item_detail_screen.dart x 1.5). Section tops are in page
+' coordinates; the page scrolls so the focused section sits near the top.
+function heroHeight() as integer
+    return 720
+end function
+
+function seasonsTop() as integer
+    return 768
+end function
+
+function episodesTop() as integer
+    return 843
+end function
+
+function episodeRowHeight() as integer
+    return 390
+end function
 
 sub init()
-    colors = Prairie.Theme.colors()
-    m.top.findNode("backdrop").color = colors.bg
+    m.colors = Prairie.Theme.colors()
+    m.page = m.top.findNode("page")
+    m.pageMotion = m.top.findNode("pageMotion")
+    m.pageMove = m.top.findNode("pageMove")
     m.heroArt = m.top.findNode("heroArt")
     m.heroCanonical = ""
     m.heroArt.observeField("loadStatus", "onHeroLoadStatus")
-    m.eyebrow = m.top.findNode("eyebrow")
+    m.backButton = m.top.findNode("backButton")
+    m.posterGroup = m.top.findNode("posterGroup")
+    m.detailPoster = m.top.findNode("detailPoster")
+    m.heroText = m.top.findNode("heroText")
+    m.sources = m.top.findNode("sources")
+    m.logo = m.top.findNode("logo")
     m.title = m.top.findNode("title")
-    m.meta = m.top.findNode("meta")
+    m.tagline = m.top.findNode("tagline")
+    m.ratingBox = m.top.findNode("ratingBox")
+    m.ratingBoxEdge = m.top.findNode("ratingBoxEdge")
+    m.ratingBoxText = m.top.findNode("ratingBoxText")
+    m.facts = m.top.findNode("facts")
+    m.ratings = m.top.findNode("ratings")
     m.overview = m.top.findNode("overview")
+    m.crew = m.top.findNode("crew")
+    m.starring = m.top.findNode("starring")
+    m.factsRow = m.top.findNode("factsRow")
+    m.actions = m.top.findNode("actions")
+    m.playButton = m.top.findNode("playButton")
+    m.startOverButton = m.top.findNode("startOverButton")
+    m.audioButton = m.top.findNode("audioButton")
+    m.subtitleButton = m.top.findNode("subtitleButton")
+    m.favoriteButton = m.top.findNode("favoriteButton")
+    m.watchlistButton = m.top.findNode("watchlistButton")
+    m.watchedButton = m.top.findNode("watchedButton")
+    m.collectionButton = m.top.findNode("collectionButton")
+    m.rateButton = m.top.findNode("rateButton")
+    m.versionButton = m.top.findNode("versionButton")
+    m.boxSetButton = m.top.findNode("boxSetButton")
+    ' Every action in display order; relayoutActions keeps the shown ones.
+    m.allActions = [m.playButton, m.startOverButton, m.audioButton, m.subtitleButton, m.favoriteButton, m.watchlistButton, m.watchedButton, m.collectionButton, m.rateButton, m.versionButton, m.boxSetButton]
+    m.techLine = m.top.findNode("techLine")
+    m.noticeTimer = m.top.findNode("noticeTimer")
+    m.seasonRow = m.top.findNode("seasonRow")
+    m.episodeGrid = m.top.findNode("episodeGrid")
+    m.rails = m.top.findNode("rails")
+    m.details = m.top.findNode("details")
+    m.detailsTable = m.top.findNode("detailsTable")
     m.errorLabel = m.top.findNode("errorLabel")
-    m.playBg = m.top.findNode("playBg")
-    m.playLabel = m.top.findNode("playLabel")
-    m.rateBg = m.top.findNode("rateBg")
-    m.rateLabel = m.top.findNode("rateLabel")
-    m.watchedBg = m.top.findNode("watchedBg")
-    m.watchedLabel = m.top.findNode("watchedLabel")
-    m.seasonsTitle = m.top.findNode("seasonsTitle")
-    m.seasonList = m.top.findNode("seasonList")
-    m.episodeList = m.top.findNode("episodeList")
-    m.similarTitle = m.top.findNode("similarTitle")
-    m.similarList = m.top.findNode("similarList")
-    m.page = m.top.findNode("page")
-    m.boxSetBg = m.top.findNode("boxSetBg")
-    m.boxSetLabel = m.top.findNode("boxSetLabel")
-    m.trailersTitle = m.top.findNode("trailersTitle")
-    m.trailerList = m.top.findNode("trailerList")
-    m.trailerScroll = 0
 
-    m.eyebrow.color = colors.amber
-    m.title.color = colors.ink
-    m.meta.color = colors.muted
-    m.overview.color = colors.ink
-    m.errorLabel.color = colors.danger
-    m.playBg.color = colors.amber
-    m.playLabel.color = colors.bg
-    m.seasonsTitle.color = colors.amber
-    m.similarTitle.color = colors.amber
-    m.trailersTitle.color = colors.amber
-    m.rateLabel.color = colors.ink
-    m.colors = colors
-    m.rateBg.color = colors.bgElevated
-    m.rateBg.observeField("focusedChild", "onRateFocus")
-    m.watchedBg.observeField("focusedChild", "onWatchedFocus")
-    m.boxSetBg.observeField("focusedChild", "onBoxSetFocus")
-    onWatchedFocus()
-    onBoxSetFocus()
-    m.top.observeField("watched", "onWatched")
+    m.sources.font = prairieFont(20)
+    m.title.font = prairieDisplayFont(48)
+    m.tagline.font = prairieFont(21)
+    m.ratingBoxText.font = prairieFont(18)
+    m.facts.font = prairieFont(21)
+    m.ratings.font = prairieFont(20)
+    m.overview.font = prairieFont(21)
+    m.crew.font = prairieFont(20)
+    m.starring.font = prairieFont(20)
+    m.errorLabel.font = prairieFont(21)
+    m.techLine.font = prairieFont(18)
+    m.top.findNode("detailsTitle").font = prairieDisplayFont(33)
+    m.top.findNode("detailsInfo").font = prairieFont(18)
+    m.rails.rowLabelFont = prairieDisplayFont(33)
+
+    m.isSeries = false
+    m.seasonChips = []
+    m.seasonIndex = 0
+    m.selectedSeason = 0
+    m.nextUp = invalid
+    m.railKinds = []
+    m.zone = "actions"
+    m.actionIndex = 0
+    m.railHeights = []
+    m.seasonsY = -1
+    m.episodesY = -1
+    m.railsY = -1
+    m.detailsY = heroHeight() + 48
+    m.seasonRow.focusable = true
+    m.details.focusable = true
 
     m.top.observeField("detail", "onDetail")
     m.top.observeField("seasons", "onSeasons")
     m.top.observeField("episodes", "onEpisodes")
-    m.top.observeField("similar", "onSimilar")
-    m.top.observeField("errorText", "onErrorText")
-    m.top.observeField("busy", "onBusy")
-    m.top.observeField("userRating", "onUserRating")
-    m.seasonList.observeField("rowItemSelected", "onSeasonSelected")
-    m.episodeList.observeField("rowItemSelected", "onEpisodeSelected")
-    m.similarList.observeField("rowItemSelected", "onSimilarSelected")
-    m.trailerList.observeField("rowItemSelected", "onTrailerSelected")
-    m.top.observeField("trailers", "onTrailers")
+    m.top.observeField("similar", "buildRails")
+    m.top.observeField("trailers", "buildRails")
     m.top.observeField("boxSet", "onBoxSet")
+    m.top.observeField("errorText", "onErrorText")
+    m.top.observeField("busy", "paintPlay")
+    m.top.observeField("userRating", "onUserRating")
+    m.top.observeField("watched", "onWatched")
+    m.episodeGrid.observeField("itemSelected", "onEpisodeSelected")
+    m.rails.observeField("rowItemSelected", "onRailSelected")
+    m.top.observeField("options", "onOptions")
+    m.top.observeField("noticeText", "onNoticeText")
+    m.noticeTimer.observeField("fire", "onNoticeTimer")
+    onWatched()
+    onUserRating()
+    onOptions()
 end sub
 
 sub onErrorText()
+    m.noticeTimer.control = "stop"
+    m.errorLabel.color = "0xE07070FF"
     m.errorLabel.text = m.top.errorText
 end sub
 
-sub onBusy()
-    if m.top.busy
-        m.playLabel.text = "▶ Starting…"
+' A passing confirmation ("Added to “X”"), cleared after a few seconds.
+sub onNoticeText()
+    m.errorLabel.color = m.colors.ink
+    m.errorLabel.text = m.top.noticeText
+    m.noticeTimer.control = "stop"
+    if m.top.noticeText.len() > 0
+        m.noticeTimer.control = "start"
+    end if
+end sub
+
+sub onNoticeTimer()
+    m.errorLabel.text = ""
+end sub
+
+' Track pickers, Start Over, favourite / watchlist state, collections and
+' the version summary, as MainScene learns them.
+sub onOptions()
+    options = m.top.options
+    if options = invalid
+        options = {}
+    end if
+    m.startOverButton.visible = options.startOver = true
+    setPickerButton(m.audioButton, options.audioLabel)
+    setPickerButton(m.subtitleButton, options.subtitleLabel)
+    m.versionButton.visible = options.showVersion = true
+    m.collectionButton.visible = options.collections = true
+    if options.favorite = true
+        m.favoriteButton.icon = "heart-filled"
     else
-        m.playLabel.text = "▶ Play"
+        m.favoriteButton.icon = "heart"
     end if
-end sub
-
-sub onRateFocus()
-    if m.rateBg.hasFocus()
-        m.rateBg.color = m.colors.ring
-        m.rateLabel.color = m.colors.bg
+    if options.watchlist = true
+        m.watchlistButton.icon = "bookmark-filled"
     else
-        m.rateBg.color = m.colors.bgElevated
-        m.rateLabel.color = m.colors.ink
+        m.watchlistButton.icon = "bookmark"
     end if
+    summary = ""
+    if options.techSummary <> invalid
+        summary = options.techSummary
+    end if
+    setLine(m.techLine, summary)
+    relayoutActions()
+    relayoutHeroText()
 end sub
 
-sub onWatchedFocus()
-    if m.watchedBg.hasFocus()
-        m.watchedBg.color = m.colors.ring
-        m.watchedLabel.color = m.colors.bg
-    else
-        m.watchedBg.color = m.colors.bgElevated
-        m.watchedLabel.color = m.colors.ink
+' A picker shows its current value, shortened to keep the row on screen;
+' no value hides it.
+sub setPickerButton(button as object, value as dynamic)
+    text = ""
+    if value <> invalid
+        text = value
     end if
+    if text.len() > 18
+        text = text.left(17) + "…"
+    end if
+    button.text = text
+    button.visible = text.len() > 0
 end sub
 
-sub onBoxSetFocus()
-    if m.boxSetBg.hasFocus()
-        m.boxSetBg.color = m.colors.ring
-        m.boxSetLabel.color = m.colors.bg
-    else
-        m.boxSetBg.color = m.colors.bgElevated
-        m.boxSetLabel.color = m.colors.ink
+' Hidden children still take room in a LayoutGroup, so the row holds only
+' the buttons that show; focus stays on the same button when it can.
+sub relayoutActions()
+    buttons = actionButtons()
+    focused = invalid
+    if m.actions.isInFocusChain() and m.actionIndex < buttons.count()
+        focused = buttons[m.actionIndex]
     end if
-end sub
-
-' A movie in a box set offers its page from the action row.
-sub onBoxSet()
-    boxSet = m.top.boxSet
-    shown = boxSet <> invalid and boxSet.title <> invalid and not m.seasonList.visible
-    m.boxSetBg.visible = shown
-    if shown
-        m.boxSetLabel.text = "▤ " + (boxSet.title as string)
-    end if
-end sub
-
-' Trailers & Extras: local extras, then YouTube videos, each with a still.
-sub onTrailers()
-    entries = m.top.trailers
-    content = CreateObject("roSGNode", "ContentNode")
-    row = content.createChild("ContentNode")
-    if entries <> invalid
-        index = 0
-        for each entry in entries
-            node = row.createChild("ContentNode")
-            title = entry.title
-            if entry.caption <> invalid and (entry.caption as string).len() > 0
-                title = title + " · " + entry.caption
+    hadFocus = m.actions.isInFocusChain()
+    while m.actions.getChildCount() > 0
+        m.actions.removeChildIndex(0)
+    end while
+    for each button in m.allActions
+        if button.visible
+            m.actions.appendChild(button)
+        end if
+    end for
+    if hadFocus
+        shown = actionButtons()
+        m.actionIndex = 0
+        for i = 0 to shown.count() - 1
+            if focused <> invalid and shown[i].isSameNode(focused)
+                m.actionIndex = i
             end if
-            node.title = title
-            node.hdPosterUrl = entry.thumbnailUrl
-            node.addFields({ entryIndex: index, isExploreAll: false })
-            index = index + 1
         end for
-    end if
-    m.trailerList.content = content
-    shown = row.getChildCount() > 0
-    m.trailersTitle.visible = shown
-    m.trailerList.visible = shown
-    layoutTrailers()
-end sub
-
-' The rail sits under the last rail shown; focusing it scrolls the page up
-' so it stays on screen.
-sub layoutTrailers()
-    top = 730
-    if m.seasonList.visible
-        top = 1060
-    else if m.similarList.visible
-        top = 1090
-    end if
-    m.trailersTitle.translation = [80, top]
-    m.trailerList.translation = [80, top + 50]
-    m.trailerScroll = top + 50 + 260 - 1040
-    if m.trailerScroll < 0
-        m.trailerScroll = 0
+        shown[m.actionIndex].setFocus(true)
     end if
 end sub
 
-sub focusTrailers()
-    m.page.translation = [0, -m.trailerScroll]
-    m.trailerList.setFocus(true)
-end sub
+' ------------------------------------------------------------------ hero ----
 
-sub leaveTrailers(target as object)
-    m.page.translation = [0, 0]
-    target.setFocus(true)
-end sub
-
-sub onTrailerSelected()
-    selection = m.trailerList.rowItemSelected
-    entries = m.top.trailers
-    if selection = invalid or selection.count() < 2 or entries = invalid
+sub onDetail()
+    detail = m.top.detail
+    if detail = invalid
         return
     end if
-    if selection[1] >= 0 and selection[1] < entries.count()
-        m.top.trailerSelected = entries[selection[1]]
+    m.isSeries = Prairie.DetailFacts.isSeries(detail.type)
+    m.sources.text = Prairie.DetailFacts.sourcesLine(detail)
+
+    title = "Title"
+    if detail.title <> invalid
+        title = detail.title as string
+    end if
+    m.title.text = title
+    m.title.visible = true
+    m.logo.visible = false
+    if detail.logo_url <> invalid and (detail.logo_url as string).len() > 0
+        m.logo.observeField("loadStatus", "onLogoStatus")
+        m.logo.uri = Prairie.Artwork.preferred(detail.logo_url as string, 500)
+    end if
+
+    tagline = ""
+    if detail.tagline <> invalid
+        tagline = (detail.tagline as string).trim()
+    end if
+    setLine(m.tagline, tagline)
+
+    rating = ""
+    if detail.content_rating <> invalid
+        rating = (detail.content_rating as string).trim()
+    end if
+    m.ratingBox.visible = rating.len() > 0
+    if rating.len() > 0
+        m.ratingBoxText.text = rating
+        m.ratingBoxText.width = 0
+        boxWidth = m.ratingBoxText.boundingRect().width + 18
+        m.ratingBoxEdge.width = boxWidth
+    end if
+    paintFacts()
+    setLine(m.ratings, Prairie.DetailFacts.ratingsLine(detail))
+    overview = ""
+    if detail.overview <> invalid
+        overview = (detail.overview as string).trim()
+    end if
+    setLine(m.overview, overview)
+    setLine(m.crew, Prairie.DetailFacts.crewLine(detail))
+    setLine(m.starring, Prairie.DetailFacts.starringLine(detail))
+    relayoutHeroText()
+
+    ' Backdrop, falling back to the poster; the poster shows beside the text
+    ' only when the title has both.
+    poster = ""
+    if detail.poster_url <> invalid
+        poster = detail.poster_url as string
+    end if
+    backdrop = ""
+    if detail.backdrop_url <> invalid
+        backdrop = detail.backdrop_url as string
+    end if
+    art = backdrop
+    if art.len() = 0
+        art = poster
+    end if
+    m.heroCanonical = art
+    m.heroArt.uri = ""
+    if art.len() > 0
+        m.heroArt.uri = Prairie.Artwork.preferred(art, 1280)
+    end if
+    showsPoster = poster.len() > 0 and backdrop.len() > 0
+    m.posterGroup.visible = showsPoster
+    if showsPoster
+        m.detailPoster.uri = Prairie.Artwork.preferred(poster, 300)
+        m.heroText.translation = [306, 123]
+    else
+        m.heroText.translation = [36, 123]
+    end if
+
+    m.top.userRating = Prairie.Catalog.normalizeUserRating(detail.user_rating)
+    m.top.watched = Prairie.WatchedState.isWatched(detail)
+    if not m.isSeries and detail.content_id <> invalid
+        m.top.playTarget = detail.content_id as string
+    end if
+    onBoxSet()
+    paintPlay()
+    buildRails()
+    buildDetailsTable()
+    layoutSections()
+end sub
+
+' A LayoutGroup keeps space for hidden children, so the text column holds
+' only the parts that show, with the gaps between them (item_detail_screen.dart
+' x 1.5): logo or title 9, tagline 6, facts 9, ratings 9, overview 18,
+' crew 12, starring 6, actions 24.
+sub relayoutHeroText()
+    parts = [
+        { node: m.sources, gap: 0 },
+        { node: m.logo, gap: 9 },
+        { node: m.title, gap: 9 },
+        { node: m.tagline, gap: 6 },
+        { node: m.factsRow, gap: 9 },
+        { node: m.ratings, gap: 9 },
+        { node: m.overview, gap: 18 },
+        { node: m.crew, gap: 12 },
+        { node: m.starring, gap: 6 },
+        { node: m.actions, gap: 24 },
+        { node: m.techLine, gap: 18 }
+    ]
+    ' Moving the actions out and back drops their focus; restore it.
+    hadFocus = m.actions.isInFocusChain()
+    while m.heroText.getChildCount() > 0
+        m.heroText.removeChildIndex(0)
+    end while
+    spacings = []
+    for each part in parts
+        if part.node.visible
+            if m.heroText.getChildCount() > 0
+                spacings.push(part.gap)
+            end if
+            m.heroText.appendChild(part.node)
+        end if
+    end for
+    m.heroText.itemSpacings = spacings
+    if hadFocus
+        buttons = actionButtons()
+        if m.actionIndex < buttons.count()
+            buttons[m.actionIndex].setFocus(true)
+        end if
     end if
 end sub
 
-' The action button focus returns to from a rail below.
-function actionAnchor() as object
-    if m.playBg.visible
-        return m.playBg
+sub setLine(label as object, text as string)
+    label.text = text
+    label.visible = text.len() > 0
+end sub
+
+' The logo box takes the logo's own proportions (96 tall, up to 720 wide),
+' so it sits flush left rather than centred in a wide box.
+sub onLogoStatus()
+    if m.logo.loadStatus = "ready"
+        if m.logo.bitmapHeight > 0
+            width = Int(m.logo.bitmapWidth * 96 / m.logo.bitmapHeight)
+            if width > 720
+                width = 720
+            end if
+            m.logo.width = width
+        end if
+        m.logo.visible = true
+        m.title.visible = false
+        relayoutHeroText()
+    else if m.logo.loadStatus = "failed"
+        m.logo.visible = false
+        m.title.visible = true
+        relayoutHeroText()
     end if
-    return m.rateBg
-end function
-
-function actionHasFocus() as boolean
-    return m.playBg.hasFocus() or m.rateBg.hasFocus() or m.watchedBg.hasFocus() or m.boxSetBg.hasFocus()
-end function
-
-sub onWatched()
-    m.watchedLabel.text = "✓ " + Prairie.WatchedState.actionLabel(m.top.watched)
 end sub
 
-sub onUserRating()
-    m.rateLabel.text = Prairie.Catalog.formatUserRating(m.top.userRating)
+sub paintFacts()
+    detail = m.top.detail
+    if detail = invalid
+        return
+    end if
+    seasonCount = 0
+    if m.top.seasons <> invalid
+        seasonCount = m.top.seasons.count()
+    end if
+    setLine(m.facts, Prairie.DetailFacts.factsLine(detail, seasonCount))
 end sub
 
-function isSeriesType(itemType as string) as boolean
-    lower = LCase(itemType)
-    return lower = "series" or lower = "show" or lower = "tv"
-end function
-
-' WebP → PNG fallback when preferred WebP fails to decode on the Poster.
+' WebP to PNG fallback when the preferred WebP fails to decode.
 sub onHeroLoadStatus()
     status = LCase(m.heroArt.loadStatus)
     if status <> "failed" and status <> "error"
@@ -229,125 +405,259 @@ sub onHeroLoadStatus()
     end if
 end sub
 
-sub onDetail()
-    detail = m.top.detail
-    if detail = invalid
-        return
-    end if
-    itemType = ""
-    if detail.type <> invalid
-        itemType = detail.type as string
-    end if
-    m.eyebrow.text = UCase(itemType)
-    title = "Title"
-    if detail.title <> invalid
-        title = detail.title as string
-    end if
-    m.title.text = title
-    metaParts = []
-    if detail.year <> invalid
-        metaParts.push((detail.year as integer).toStr())
-    end if
-    if itemType.len() > 0
-        metaParts.push(itemType)
-    end if
-    communityRating = Prairie.Catalog.formatCommunityRating(detail.community_rating)
-    if communityRating.len() > 0
-        metaParts.push(communityRating)
-    end if
-    m.meta.text = metaParts.join(" · ")
-    overview = ""
-    if detail.overview <> invalid
-        overview = detail.overview as string
-    end if
-    m.overview.text = overview
-    art = ""
-    if detail.backdrop_url <> invalid and (detail.backdrop_url as string).len() > 0
-        art = detail.backdrop_url as string
-    else if detail.poster_url <> invalid
-        art = detail.poster_url as string
-    end if
-    m.top.userRating = Prairie.Catalog.normalizeUserRating(detail.user_rating)
-    m.top.watched = Prairie.WatchedState.isWatched(detail)
-    onWatched()
-    m.heroCanonical = art
-    m.heroArt.uri = Prairie.Artwork.preferred(art)
-
-    series = isSeriesType(itemType)
-    m.playBg.visible = not series
-    m.seasonsTitle.visible = series
-    m.seasonList.visible = series
-    m.episodeList.visible = series
-    if series
-        m.similarTitle.visible = false
-        m.similarList.visible = false
-        m.boxSetBg.visible = false
-    end if
-    if series
-        m.rateBg.translation = [80, 620]
-        m.watchedBg.translation = [380, 620]
+' Play: a movie plays itself; a series plays its next-up episode in the
+' selected season ("Play S2 · E5").
+sub paintPlay()
+    if m.top.busy
+        m.playButton.text = "Starting…"
+    else if m.isSeries
+        m.playButton.text = Prairie.DetailFacts.playLabel(m.nextUp)
     else
-        m.rateBg.translation = [380, 620]
-        m.watchedBg.translation = [680, 620]
+        m.playButton.text = Prairie.DetailFacts.moviePlayLabel(m.top.detail)
     end if
 end sub
 
+sub onWatched()
+    if m.top.watched
+        m.watchedButton.icon = "check"
+    else
+        m.watchedButton.icon = "ring"
+    end if
+end sub
+
+sub onUserRating()
+    rating = m.top.userRating
+    if rating >= 1 and rating <= 5
+        m.rateButton.text = rating.toStr() + " / 5"
+        m.rateButton.icon = "star-filled"
+    else
+        m.rateButton.text = "Rate"
+        m.rateButton.icon = "star"
+    end if
+end sub
+
+' A movie in a box set offers the box set page from the actions.
+sub onBoxSet()
+    boxSet = m.top.boxSet
+    shown = boxSet <> invalid and boxSet.title <> invalid and not m.isSeries
+    m.boxSetButton.visible = shown
+    if shown
+        title = boxSet.title as string
+        if title.len() > 24
+            title = title.left(23) + "…"
+        end if
+        m.boxSetButton.text = title
+    end if
+    relayoutActions()
+end sub
+
+function actionButtons() as object
+    buttons = []
+    for each button in m.allActions
+        if button.visible
+            buttons.push(button)
+        end if
+    end for
+    return buttons
+end function
+
+' --------------------------------------------------------------- seasons ----
+
 sub onSeasons()
+    while m.seasonRow.getChildCount() > 0
+        m.seasonRow.removeChildIndex(0)
+    end while
+    m.seasonChips = []
     seasons = m.top.seasons
-    content = CreateObject("roSGNode", "ContentNode")
-    row = content.createChild("ContentNode")
     if seasons <> invalid
         for each season in seasons
-            node = row.createChild("ContentNode")
             number = 0
             if season.season_number <> invalid
                 number = season.season_number as integer
             end if
-            node.title = "Season " + number.toStr()
-            node.addFields({ seasonNumber: number })
+            label = "Season " + number.toStr()
+            if season.title <> invalid and (season.title as string).len() > 0
+                label = season.title as string
+            end if
+            m.seasonChips.push(makeChip(label, number))
         end for
     end if
-    m.seasonList.content = content
+    m.seasonRow.visible = m.isSeries and m.seasonChips.count() > 0
+    m.seasonIndex = 0
+    if m.seasonChips.count() > 0
+        m.selectedSeason = m.seasonChips[0].number
+        for i = 0 to m.seasonChips.count() - 1
+            if m.seasonChips[i].number = m.top.startSeason
+                m.seasonIndex = i
+                m.selectedSeason = m.top.startSeason
+            end if
+        end for
+    end if
+    paintFacts()
+    paintChips()
+    layoutSections()
+end sub
+
+' Season chip (_SeasonChip x 1.5): pill 51 tall, Sora 21, 27 px padding.
+function makeChip(text as string, number as integer) as object
+    group = m.seasonRow.createChild("Group")
+    fill = group.createChild("Poster")
+    fill.uri = "pkg:/images/ui/fill-r21.9.png"
+    fill.height = 51
+    edge = group.createChild("Poster")
+    edge.uri = "pkg:/images/ui/outline-r21.9.png"
+    edge.height = 51
+    label = group.createChild("Label")
+    label.font = prairieFont(21)
+    label.text = text
+    label.height = 51
+    label.vertAlign = "center"
+    label.translation = [27, 0]
+    width = label.boundingRect().width + 54
+    fill.width = width
+    edge.width = width
+    return { number: number, fill: fill, edge: edge, label: label }
+end function
+
+' Focused: dark amber fill and a light border. Selected: amber tint with an
+' amber border and bright amber text. Otherwise a soft dark pill.
+sub paintChips()
+    focused = m.zone = "seasons" and m.top.isInFocusChain()
+    for i = 0 to m.seasonChips.count() - 1
+        chip = m.seasonChips[i]
+        if focused and i = m.seasonIndex
+            chip.fill.blendColor = "0x6C4D19FF"
+            chip.fill.opacity = 1
+            chip.edge.blendColor = m.colors.ink
+            chip.edge.opacity = 0.85
+            chip.label.color = m.colors.ink
+        else if chip.number = m.selectedSeason
+            chip.fill.blendColor = m.colors.amber
+            chip.fill.opacity = 0.18
+            chip.edge.blendColor = m.colors.amber
+            chip.edge.opacity = 0.6
+            chip.label.color = m.colors.amberBright
+        else
+            chip.fill.blendColor = m.colors.bgElevated
+            chip.fill.opacity = 0.72
+            chip.edge.blendColor = m.colors.ink
+            chip.edge.opacity = 0.12
+            chip.label.color = m.colors.ink
+        end if
+    end for
 end sub
 
 sub onEpisodes()
     episodes = m.top.episodes
     content = CreateObject("roSGNode", "ContentNode")
-    row = content.createChild("ContentNode")
     if episodes <> invalid
+        fallbackSeason = invalid
+        if m.top.episodeSeason >= 0
+            fallbackSeason = m.top.episodeSeason
+        end if
         for each episode in episodes
-            node = row.createChild("ContentNode")
-            fallbackSeason = invalid
-            if m.top.episodeSeason >= 0
-                fallbackSeason = m.top.episodeSeason
-            end if
+            node = content.createChild("ContentNode")
             title = Prairie.Catalog.episodeCardTitle(episode, fallbackSeason)
-            node.title = title
+            node.title = Prairie.Catalog.episodeTileTitle(episode)
             node.description = Prairie.Catalog.episodeCardMeta(episode)
+            still = ""
+            if episode.still_url <> invalid and (episode.still_url as string).len() > 0
+                still = episode.still_url as string
+            else if episode.poster_url <> invalid
+                still = episode.poster_url as string
+            end if
+            if still.len() > 0
+                node.hdPosterUrl = Prairie.Artwork.preferred(still, 300)
+            end if
             contentId = ""
             if episode.content_id <> invalid
                 contentId = episode.content_id as string
             end if
-            node.addFields({ contentId: contentId, titleText: title })
+            overview = ""
+            if episode.overview <> invalid
+                overview = (episode.overview as string).trim()
+            end if
+            node.addFields({ contentId: contentId, titleText: title, overview: overview })
         end for
     end if
-    m.episodeList.content = content
+    m.episodeGrid.content = content
+    m.episodeGrid.visible = content.getChildCount() > 0
+    m.nextUp = Prairie.DetailFacts.nextUpEpisode(episodes)
+    target = ""
+    if m.nextUp <> invalid and m.nextUp.content_id <> invalid
+        target = m.nextUp.content_id as string
+    end if
+    m.top.playTarget = target
+    paintPlay()
+    layoutSections()
 end sub
 
-' More Like This: shown under the actions on titles without a season list.
-sub onSimilar()
-    items = m.top.similar
+' ----------------------------------------------------------------- rails ----
+
+' Rows: Cast, Trailers & Extras, More like this (the box set is an action).
+sub buildRails()
+    detail = m.top.detail
     content = CreateObject("roSGNode", "ContentNode")
-    row = content.createChild("ContentNode")
-    if items <> invalid
-        for each entry in items
-            contentId = ""
-            if entry.content_id <> invalid
-                contentId = entry.content_id as string
-            end if
-            if contentId.len() > 0
+    kinds = []
+    sizes = []
+    heights = []
+    spacings = []
+
+    if detail <> invalid and type(detail.cast) = "roArray" and detail.cast.count() > 0
+        row = content.createChild("ContentNode")
+        row.title = "Cast"
+        for each member in detail.cast
+            if type(member) = "roAssociativeArray" and member.name <> invalid
                 node = row.createChild("ContentNode")
-                title = "Title"
+                node.title = member.name as string
+                role = ""
+                if member.character <> invalid
+                    role = member.character as string
+                end if
+                photo = ""
+                if member.photo_url <> invalid and (member.photo_url as string).len() > 0
+                    photo = Prairie.Artwork.resolve(Prairie.Artwork.assetBase(), member.photo_url as string)
+                end if
+                node.hdPosterUrl = photo
+                node.addFields({ cardKind: "cast", subtitle: role, contentId: "" })
+            end if
+        end for
+        kinds.push("cast")
+        sizes.push([180, 225])
+        heights.push(240)
+        spacings.push([24, 0])
+    end if
+
+    trailers = m.top.trailers
+    if trailers <> invalid and trailers.count() > 0
+        row = content.createChild("ContentNode")
+        row.title = "Trailers & Extras"
+        index = 0
+        for each entry in trailers
+            node = row.createChild("ContentNode")
+            node.title = entry.title
+            node.hdPosterUrl = entry.thumbnailUrl
+            caption = ""
+            if entry.caption <> invalid
+                caption = entry.caption as string
+            end if
+            node.addFields({ cardKind: "landscape", subtitle: caption, meta: "", progress: -1.0, entryIndex: index, contentId: "" })
+            index = index + 1
+        end for
+        kinds.push("trailers")
+        sizes.push([420, 402])
+        heights.push(426)
+        spacings.push([24, 0])
+    end if
+
+    similar = m.top.similar
+    if similar <> invalid and similar.count() > 0
+        row = content.createChild("ContentNode")
+        row.title = "More like this"
+        for each entry in similar
+            if entry.content_id <> invalid
+                node = row.createChild("ContentNode")
+                title = ""
                 if entry.title <> invalid
                     title = entry.title as string
                 end if
@@ -355,59 +665,32 @@ sub onSimilar()
                 if entry.poster_url <> invalid
                     node.hdPosterUrl = Prairie.Artwork.preferred(entry.poster_url as string, 200)
                 end if
-                node.addFields({ contentId: contentId, isExploreAll: false })
+                node.addFields({ cardKind: "poster", subtitle: Prairie.HomeCards.subtitle(entry), progress: -1.0, watched: Prairie.WatchedState.isWatched(entry), contentId: entry.content_id as string })
             end if
         end for
+        kinds.push("similar")
+        sizes.push([210, 438])
+        heights.push(462)
+        spacings.push([24, 0])
     end if
-    m.similarList.content = content
-    shown = row.getChildCount() > 0 and not m.seasonList.visible
-    m.similarTitle.visible = shown
-    m.similarList.visible = shown
-    layoutTrailers()
+
+    m.railKinds = kinds
+    m.rails.rowItemSize = sizes
+    m.rails.rowHeights = heights
+    m.rails.rowItemSpacing = spacings
+    m.rails.content = content
+    m.rails.visible = content.getChildCount() > 0
+    m.railHeights = heights
+    layoutSections()
 end sub
 
-sub onSimilarSelected()
-    selection = m.similarList.rowItemSelected
-    if selection = invalid or selection.count() < 2
+sub onRailSelected()
+    selection = m.rails.rowItemSelected
+    if selection = invalid or selection.count() < 2 or selection[0] >= m.railKinds.count()
         return
     end if
-    row = m.similarList.content.getChild(selection[0])
-    if row = invalid
-        return
-    end if
-    item = row.getChild(selection[1])
-    if item = invalid or item.contentId = invalid
-        return
-    end if
-    m.top.similarSelected = item.contentId
-end sub
-
-sub focusDefault()
-    if m.playBg.visible
-        m.playBg.setFocus(true)
-    else if m.seasonList.visible
-        m.seasonList.setFocus(true)
-    else
-        m.rateBg.setFocus(true)
-    end if
-end sub
-
-sub requestPlay(contentId as string, title as string)
-    if m.top.busy or contentId.len() = 0
-        return
-    end if
-    m.top.playRequested = {
-        contentId: contentId,
-        title: title
-    }
-end sub
-
-sub onSeasonSelected()
-    selection = m.seasonList.rowItemSelected
-    if selection = invalid or selection.count() < 2
-        return
-    end if
-    row = m.seasonList.content.getChild(selection[0])
+    kind = m.railKinds[selection[0]]
+    row = m.rails.content.getChild(selection[0])
     if row = invalid
         return
     end if
@@ -415,24 +698,255 @@ sub onSeasonSelected()
     if item = invalid
         return
     end if
-    m.top.seasonSelected = item.seasonNumber
-    m.episodeList.setFocus(true)
+    if kind = "trailers"
+        entries = m.top.trailers
+        if entries <> invalid and item.entryIndex < entries.count()
+            m.top.trailerSelected = entries[item.entryIndex]
+        end if
+    else if kind = "similar" and item.contentId <> invalid and (item.contentId as string).len() > 0
+        m.top.similarSelected = item.contentId
+    end if
+end sub
+
+' --------------------------------------------------------------- details ----
+
+sub buildDetailsTable()
+    while m.detailsTable.getChildCount() > 0
+        m.detailsTable.removeChildIndex(0)
+    end while
+    detail = m.top.detail
+    if detail = invalid
+        m.details.visible = false
+        return
+    end if
+    rows = Prairie.DetailFacts.detailsRows(detail)
+    y = 0
+    for each entry in rows
+        label = m.detailsTable.createChild("Label")
+        label.font = prairieFont(20)
+        label.color = m.colors.muted
+        label.text = entry.label
+        label.translation = [0, y]
+        label.width = 180
+        value = m.detailsTable.createChild("Label")
+        value.font = prairieFont(21)
+        value.color = m.colors.ink
+        value.text = entry.value
+        value.translation = [180, y]
+        value.width = 1500
+        y = y + 45
+    end for
+    m.details.visible = rows.count() > 0
+    m.detailsHeight = 93 + y
+end sub
+
+' ---------------------------------------------------------------- layout ----
+
+' Places the series block, rows and details one under another.
+sub layoutSections()
+    y = heroHeight() + 48
+    m.seasonsY = -1
+    m.episodesY = -1
+    if m.isSeries and m.seasonRow.visible
+        m.seasonsY = seasonsTop()
+        y = episodesTop()
+        if m.episodeGrid.visible
+            m.episodesY = episodesTop()
+            count = m.episodeGrid.content.getChildCount()
+            rows = 1
+            if count > 5
+                rows = 2
+            end if
+            m.episodeGrid.numRows = rows
+            y = episodesTop() + rows * episodeRowHeight() + 30
+        end if
+    end if
+    m.railsY = -1
+    if m.rails.visible
+        m.railsY = y
+        m.rails.translation = [24, y]
+        visible = 0
+        for i = 0 to m.railHeights.count() - 1
+            if i < 2
+                visible = visible + m.railHeights[i] + 96
+            end if
+        end for
+        y = y + visible
+    end if
+    m.detailsY = y + 12
+    m.details.translation = [36, m.detailsY]
+end sub
+
+' Page offset for the focused part: the hero at the top, anything else
+' scrolled up so it starts just below the top edge.
+function zoneOffset(zone as string) as integer
+    if zone = "seasons" or zone = "episodes"
+        if m.seasonsY >= 0
+            return -(m.seasonsY - 150)
+        end if
+    else if zone = "rails" and m.railsY >= 0
+        return -(m.railsY - 130)
+    else if zone = "details"
+        return -(m.detailsY - 130)
+    end if
+    return 0
+end function
+
+sub scrollTo(zone as string)
+    target = [0, zoneOffset(zone)]
+    m.pageMotion.control = "stop"
+    m.pageMove.keyValue = [m.page.translation, target]
+    m.pageMotion.control = "start"
+end sub
+
+' ----------------------------------------------------------------- focus ----
+
+sub focusZone(zone as string)
+    m.zone = zone
+    if zone = "back"
+        m.backButton.setFocus(true)
+    else if zone = "actions"
+        buttons = actionButtons()
+        if m.actionIndex >= buttons.count()
+            m.actionIndex = 0
+        end if
+        buttons[m.actionIndex].setFocus(true)
+    else if zone = "seasons"
+        m.seasonRow.setFocus(true)
+    else if zone = "episodes"
+        m.episodeGrid.setFocus(true)
+    else if zone = "rails"
+        m.rails.setFocus(true)
+    else if zone = "details"
+        m.details.setFocus(true)
+    end if
+    paintChips()
+    scrollTo(zone)
+end sub
+
+sub focusDefault()
+    focusZone("actions")
+end sub
+
+' Back from an episode's page: focus that episode. The hero when it is gone.
+sub focusEpisode(contentId as string)
+    content = m.episodeGrid.content
+    if content <> invalid and m.episodesY >= 0
+        for i = 0 to content.getChildCount() - 1
+            if content.getChild(i).contentId = contentId
+                m.episodeGrid.jumpToItem = i
+                focusZone("episodes")
+                return
+            end if
+        end for
+    end if
+    focusDefault()
+end sub
+
+' The parts below `zone`, top to bottom, that can take focus.
+function zonesBelow(zone as string) as object
+    order = ["back", "actions", "seasons", "episodes", "rails", "details"]
+    available = {
+        back: true,
+        actions: true,
+        seasons: m.seasonsY >= 0,
+        episodes: m.episodesY >= 0,
+        rails: m.railsY >= 0,
+        details: m.details.visible
+    }
+    out = []
+    passed = false
+    for each name in order
+        if passed and available[name]
+            out.push(name)
+        end if
+        if name = zone
+            passed = true
+        end if
+    end for
+    return out
+end function
+
+function zonesAbove(zone as string) as object
+    order = ["details", "rails", "episodes", "seasons", "actions", "back"]
+    available = {
+        back: true,
+        actions: true,
+        seasons: m.seasonsY >= 0,
+        episodes: m.episodesY >= 0,
+        rails: m.railsY >= 0,
+        details: m.details.visible
+    }
+    out = []
+    passed = false
+    for each name in order
+        if passed and available[name]
+            out.push(name)
+        end if
+        if name = zone
+            passed = true
+        end if
+    end for
+    return out
+end function
+
+function moveZone(down as boolean) as boolean
+    targets = zonesAbove(m.zone)
+    if down
+        targets = zonesBelow(m.zone)
+    end if
+    if targets.count() = 0
+        return false
+    end if
+    focusZone(targets[0])
+    return true
+end function
+
+sub requestPlay(contentId as string, title as string, fromStart = false as boolean)
+    if m.top.busy or contentId.len() = 0
+        return
+    end if
+    m.top.playRequested = { contentId: contentId, title: title, fromStart: fromStart }
+end sub
+
+' Play (or Start Over: from the beginning) what the hero offers.
+sub playFromHero(fromStart = false as boolean)
+    if m.isSeries
+        episode = m.nextUp
+        if episode <> invalid and episode.content_id <> invalid
+            title = Prairie.Catalog.episodeCardTitle(episode, invalid)
+            requestPlay(episode.content_id as string, title, fromStart)
+        end if
+        return
+    end if
+    detail = m.top.detail
+    if detail = invalid or detail.content_id = invalid
+        return
+    end if
+    title = "Title"
+    if detail.title <> invalid
+        title = detail.title as string
+    end if
+    requestPlay(detail.content_id as string, title, fromStart)
 end sub
 
 sub onEpisodeSelected()
-    selection = m.episodeList.rowItemSelected
-    if selection = invalid or selection.count() < 2
+    index = m.episodeGrid.itemSelected
+    content = m.episodeGrid.content
+    if content = invalid or index < 0 or index >= content.getChildCount()
         return
     end if
-    row = m.episodeList.content.getChild(selection[0])
-    if row = invalid
+    item = content.getChild(index)
+    if item.contentId <> invalid
+        openEpisode(item.contentId as string)
+    end if
+end sub
+
+sub openEpisode(contentId as string)
+    if m.top.busy or contentId.len() = 0
         return
     end if
-    item = row.getChild(selection[1])
-    if item = invalid or item.contentId = invalid
-        return
-    end if
-    requestPlay(item.contentId as string, item.titleText as string)
+    m.top.episodeSelected = contentId
 end sub
 
 function onKeyEvent(key as string, press as boolean) as boolean
@@ -440,104 +954,109 @@ function onKeyEvent(key as string, press as boolean) as boolean
         return false
     end if
     if key = "back"
+        if m.zone <> "actions" and m.zone <> "back"
+            focusZone("actions")
+            return true
+        end if
         m.top.backRequested = true
         return true
     end if
-    if key = "OK" and m.rateBg.hasFocus()
-        m.top.rateRequested = true
-        return true
-    end if
-    if key = "OK" and m.watchedBg.hasFocus()
-        m.top.watchedRequested = true
-        return true
-    end if
-    if key = "OK" and m.boxSetBg.visible and m.boxSetBg.hasFocus()
-        m.top.boxSetRequested = true
-        return true
-    end if
-    if key = "right" and m.boxSetBg.visible and m.watchedBg.hasFocus()
-        m.boxSetBg.setFocus(true)
-        return true
-    end if
-    if key = "left" and m.boxSetBg.hasFocus()
-        m.watchedBg.setFocus(true)
-        return true
-    end if
-    if key = "up" and m.trailerList.hasFocus()
-        if m.similarList.visible
-            leaveTrailers(m.similarList)
-        else if m.episodeList.visible
-            leaveTrailers(m.episodeList)
-        else
-            leaveTrailers(actionAnchor())
+
+    if m.zone = "back"
+        if key = "OK"
+            m.top.backRequested = true
+            return true
+        else if key = "down"
+            focusZone("actions")
+            return true
         end if
-        return true
+        return key = "left" or key = "right" or key = "up"
     end if
-    if key = "down" and m.trailerList.visible
-        fromRail = m.similarList.hasFocus() or m.episodeList.hasFocus()
-        fromActions = actionHasFocus() and not m.seasonList.visible and not m.similarList.visible
-        if fromRail or fromActions
-            focusTrailers()
+
+    if m.zone = "actions"
+        buttons = actionButtons()
+        if key = "left"
+            if m.actionIndex > 0
+                m.actionIndex = m.actionIndex - 1
+                buttons[m.actionIndex].setFocus(true)
+            end if
+            return true
+        else if key = "right"
+            if m.actionIndex < buttons.count() - 1
+                m.actionIndex = m.actionIndex + 1
+                buttons[m.actionIndex].setFocus(true)
+            end if
+            return true
+        else if key = "OK" or key = "play"
+            focusedButton = buttons[m.actionIndex]
+            if focusedButton.isSameNode(m.playButton) or key = "play"
+                playFromHero()
+            else if focusedButton.isSameNode(m.startOverButton)
+                playFromHero(true)
+            else if focusedButton.isSameNode(m.audioButton)
+                m.top.actionRequested = "audio"
+            else if focusedButton.isSameNode(m.subtitleButton)
+                m.top.actionRequested = "subtitles"
+            else if focusedButton.isSameNode(m.favoriteButton)
+                m.top.actionRequested = "favorite"
+            else if focusedButton.isSameNode(m.watchlistButton)
+                m.top.actionRequested = "watchlist"
+            else if focusedButton.isSameNode(m.collectionButton)
+                m.top.actionRequested = "collection"
+            else if focusedButton.isSameNode(m.versionButton)
+                m.top.actionRequested = "version"
+            else if focusedButton.isSameNode(m.watchedButton)
+                m.top.watchedRequested = true
+            else if focusedButton.isSameNode(m.rateButton)
+                m.top.rateRequested = true
+            else if focusedButton.isSameNode(m.boxSetButton)
+                m.top.boxSetRequested = true
+            end if
+            return true
+        else if key = "up"
+            focusZone("back")
+            return true
+        else if key = "down"
+            return moveZone(true)
+        end if
+        return false
+    end if
+
+    if m.zone = "seasons"
+        if key = "left"
+            if m.seasonIndex > 0
+                m.seasonIndex = m.seasonIndex - 1
+                paintChips()
+            end if
+            return true
+        else if key = "right"
+            if m.seasonIndex < m.seasonChips.count() - 1
+                m.seasonIndex = m.seasonIndex + 1
+                paintChips()
+            end if
+            return true
+        else if key = "OK"
+            if m.seasonIndex < m.seasonChips.count()
+                m.selectedSeason = m.seasonChips[m.seasonIndex].number
+                m.top.seasonSelected = m.selectedSeason
+                paintChips()
+            end if
             return true
         end if
     end if
-    if key = "right" and m.rateBg.hasFocus()
-        m.watchedBg.setFocus(true)
+
+    if m.zone = "details" and (key = "left" or key = "right" or key = "OK")
         return true
     end if
-    if key = "left" and m.watchedBg.hasFocus()
-        m.rateBg.setFocus(true)
-        return true
+
+    ' Up / Down that the focused list did not use moves between parts.
+    if key = "down"
+        return moveZone(true)
+    else if key = "up"
+        return moveZone(false)
     end if
-    if key = "right" and m.playBg.visible and m.playBg.hasFocus()
-        m.rateBg.setFocus(true)
-        return true
-    end if
-    if key = "left" and m.playBg.visible and m.rateBg.hasFocus()
-        m.playBg.setFocus(true)
-        return true
-    end if
-    if key = "down" and m.seasonList.visible and actionHasFocus()
-        m.seasonList.setFocus(true)
-        return true
-    end if
-    if key = "down" and m.seasonList.hasFocus() and m.episodeList.visible
-        m.episodeList.setFocus(true)
-        return true
-    end if
-    if key = "up" and m.episodeList.hasFocus()
-        m.seasonList.setFocus(true)
-        return true
-    end if
-    if key = "up" and m.seasonList.visible and m.seasonList.hasFocus()
-        m.rateBg.setFocus(true)
-        return true
-    end if
-    if key = "down" and m.similarList.visible and actionHasFocus()
-        m.similarList.setFocus(true)
-        return true
-    end if
-    if key = "up" and m.similarList.visible and m.similarList.hasFocus()
-        if m.playBg.visible
-            m.playBg.setFocus(true)
-        else
-            m.rateBg.setFocus(true)
-        end if
-        return true
-    end if
-    if (key = "OK" or key = "play") and m.playBg.visible and m.playBg.isInFocusChain()
-        detail = m.top.detail
-        contentId = ""
-        title = "Title"
-        if detail <> invalid
-            if detail.content_id <> invalid
-                contentId = detail.content_id as string
-            end if
-            if detail.title <> invalid
-                title = detail.title as string
-            end if
-        end if
-        requestPlay(contentId, title)
+    if key = "play" and m.zone <> "episodes"
+        playFromHero()
         return true
     end if
     return false

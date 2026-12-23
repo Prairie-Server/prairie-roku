@@ -3,35 +3,33 @@ import "pkg:/source/lib/ArtworkUrl.bs"
 import "pkg:/source/lib/LiveTv.bs"
 
 sub init()
-    colors = Prairie.Theme.colors()
-    m.top.findNode("backdrop").color = colors.bg
-    m.eyebrow = m.top.findNode("eyebrow")
-    m.title = m.top.findNode("title")
+    m.colors = Prairie.Theme.colors()
+    m.topNav = m.top.findNode("topNav")
     m.statusLabel = m.top.findNode("statusLabel")
     m.errorLabel = m.top.findNode("errorLabel")
-    m.sectionChannels = m.top.findNode("sectionChannels")
-    m.sectionGuide = m.top.findNode("sectionGuide")
-    m.sectionRecordings = m.top.findNode("sectionRecordings")
-    m.channelsPanel = m.top.findNode("channelsPanel")
-    m.guidePanel = m.top.findNode("guidePanel")
-    m.recordingsPanel = m.top.findNode("recordingsPanel")
-    m.nowLabel = m.top.findNode("nowLabel")
-    m.nextLabel = m.top.findNode("nextLabel")
-    m.guideHeader = m.top.findNode("guideHeader")
-    m.recordingsHeader = m.top.findNode("recordingsHeader")
+    m.emptyLabel = m.top.findNode("emptyLabel")
     m.channelList = m.top.findNode("channelList")
     m.guideList = m.top.findNode("guideList")
     m.recordingsList = m.top.findNode("recordingsList")
+    m.sectionIds = ["channels", "guide", "recordings"]
+    m.tabs = [m.top.findNode("tabChannels"), m.top.findNode("tabGuide"), m.top.findNode("tabRecordings")]
+    m.lists = [m.channelList, m.guideList, m.recordingsList]
 
-    m.eyebrow.color = colors.amber
-    m.title.color = colors.ink
-    m.statusLabel.color = colors.muted
-    m.errorLabel.color = colors.danger
-    m.nowLabel.color = colors.ink
-    m.nextLabel.color = colors.muted
-    m.guideHeader.color = colors.ink
-    m.recordingsHeader.color = colors.ink
+    m.statusLabel.font = prairieFont(21)
+    m.errorLabel.font = prairieFont(21)
+    m.emptyLabel.font = prairieFont(24)
+    m.statusLabel.color = m.colors.amber
+    m.errorLabel.color = m.colors.danger
+    m.emptyLabel.color = m.colors.muted
 
+    ' Tab pills 12 px apart.
+    x = 0
+    for each pill in m.tabs
+        pill.translation = [x, 0]
+        x = x + pill.width + 12
+    end for
+
+    m.topNav.selectedId = "livetv"
     m.top.observeField("channels", "onChannels")
     m.top.observeField("programs", "onPrograms")
     m.top.observeField("recordings", "onRecordings")
@@ -39,17 +37,51 @@ sub init()
     m.top.observeField("errorText", "onErrorText")
     m.top.observeField("statusText", "onStatusText")
     m.top.observeField("busy", "onBusy")
-    m.channelList.observeField("rowItemFocused", "onChannelFocused")
-    m.channelList.observeField("rowItemSelected", "onChannelSelected")
-    m.guideList.observeField("rowItemSelected", "onGuideSelected")
-    m.recordingsList.observeField("rowItemFocused", "onRecordingFocused")
-    m.recordingsList.observeField("rowItemSelected", "onRecordingSelected")
+    m.top.observeField("navEntries", "onNavEntries")
+    m.top.observeField("profileName", "onNavEntries")
+    m.topNav.observeField("activatedId", "onNavActivated")
+    m.channelList.observeField("itemFocused", "onChannelFocused")
+    m.channelList.observeField("itemSelected", "onChannelSelected")
+    m.guideList.observeField("itemFocused", "onGuideFocused")
+    m.guideList.observeField("itemSelected", "onGuideSelected")
+    m.recordingsList.observeField("itemFocused", "onRecordingFocused")
+    m.recordingsList.observeField("itemSelected", "onRecordingSelected")
 
     m.focusedChannel = invalid
     m.focusedRecording = invalid
     m.baseStatusText = ""
+    onNavEntries()
     paintSections(m.top.activeSection)
 end sub
+
+' ---------------------------------------------------------------- nav ----
+
+' The screen's entries plus the trailing profile entry (the avatar).
+sub onNavEntries()
+    entries = []
+    if m.top.navEntries <> invalid
+        for each entry in m.top.navEntries
+            entries.push(entry)
+        end for
+    end if
+    profileLabel = "Profile"
+    if m.top.profileName.len() > 0
+        profileLabel = m.top.profileName
+    end if
+    entries.push({ id: "profile", label: profileLabel })
+    m.topNav.entries = entries
+end sub
+
+sub onNavActivated()
+    entryId = m.topNav.activatedId
+    if entryId = "livetv"
+        focusDefault()
+        return
+    end if
+    m.top.navRequested = entryId
+end sub
+
+' ------------------------------------------------------------- status ----
 
 sub onErrorText()
     m.errorLabel.text = m.top.errorText
@@ -64,7 +96,19 @@ sub onBusy()
     if m.top.busy
         m.statusLabel.text = "Loading…"
     end if
+    paintEmpty()
 end sub
+
+' ------------------------------------------------------------ sections ----
+
+function sectionIndex(section as string) as integer
+    for i = 0 to m.sectionIds.count() - 1
+        if m.sectionIds[i] = section
+            return i
+        end if
+    end for
+    return 0
+end function
 
 sub onActiveSection()
     paintSections(m.top.activeSection)
@@ -72,199 +116,244 @@ sub onActiveSection()
 end sub
 
 sub paintSections(section as string)
-    colors = Prairie.Theme.colors()
-    active = colors.ink
-    idle = colors.muted
-    m.sectionChannels.color = idle
-    m.sectionGuide.color = idle
-    m.sectionRecordings.color = idle
-    m.channelsPanel.visible = false
-    m.guidePanel.visible = false
-    m.recordingsPanel.visible = false
-    if section = "guide"
-        m.sectionGuide.color = active
-        m.guidePanel.visible = true
-    else if section = "recordings"
-        m.sectionRecordings.color = active
-        m.recordingsPanel.visible = true
-    else
-        m.sectionChannels.color = active
-        m.channelsPanel.visible = true
-    end if
+    active = sectionIndex(section)
+    for i = 0 to m.tabs.count() - 1
+        m.tabs[i].active = i = active
+        m.lists[i].visible = i = active
+    end for
+    paintEmpty()
+    refreshStatusHint()
 end sub
 
+' The active tab's empty-list message.
+sub paintEmpty()
+    index = sectionIndex(m.top.activeSection)
+    list = m.lists[index]
+    empty = listCount(list) = 0
+    message = ""
+    if empty and not m.top.busy
+        if index = 2
+            message = "No recordings scheduled"
+        else
+            message = "No channels available"
+        end if
+    end if
+    m.emptyLabel.text = message
+    m.emptyLabel.visible = message.len() > 0
+end sub
+
+function listCount(list as object) as integer
+    if list.content = invalid
+        return 0
+    end if
+    return list.content.getChildCount()
+end function
+
+' The active list, or its tab while the list is empty.
 sub focusSectionDefault()
-    section = m.top.activeSection
-    if section = "guide"
-        m.guideList.setFocus(true)
-    else if section = "recordings"
-        m.recordingsList.setFocus(true)
+    index = sectionIndex(m.top.activeSection)
+    list = m.lists[index]
+    if listCount(list) > 0
+        list.setFocus(true)
     else
-        m.channelList.setFocus(true)
+        m.tabs[index].setFocus(true)
     end if
 end sub
 
 sub cycleSection(direction as integer)
-    sections = ["channels", "guide", "recordings"]
-    current = m.top.activeSection
-    index = 0
-    for i = 0 to sections.count() - 1
-        if sections[i] = current
-            index = i
-            exit for
+    index = sectionIndex(m.top.activeSection)
+    nextIndex = (index + direction + m.sectionIds.count()) mod m.sectionIds.count()
+    m.top.activeSection = m.sectionIds[nextIndex]
+end sub
+
+function focusedTabIndex() as integer
+    for i = 0 to m.tabs.count() - 1
+        if m.tabs[i].hasFocus()
+            return i
         end if
     end for
-    nextIndex = (index + direction + sections.count()) mod sections.count()
-    m.top.activeSection = sections[nextIndex]
+    return -1
+end function
+
+' --------------------------------------------------------------- times ----
+
+' "7:05 PM" in local time, as live_tv_screen.dart _formatGuideClock.
+function clockLabel(iso as dynamic) as string
+    if iso = invalid or (iso as string).len() = 0
+        return ""
+    end if
+    dt = CreateObject("roDateTime")
+    dt.FromISO8601String(iso as string)
+    dt.ToLocalTime()
+    hours = dt.GetHours()
+    minutes = dt.GetMinutes()
+    suffix = "AM"
+    if hours >= 12
+        suffix = "PM"
+    end if
+    hour12 = hours mod 12
+    if hour12 = 0
+        hour12 = 12
+    end if
+    minuteText = minutes.toStr()
+    if minutes < 10
+        minuteText = "0" + minuteText
+    end if
+    return hour12.toStr() + ":" + minuteText + " " + suffix
+end function
+
+function timeRange(item as object) as string
+    startText = clockLabel(item.start)
+    stopText = clockLabel(item.stop)
+    if startText.len() = 0 or stopText.len() = 0
+        return startText
+    end if
+    return startText + " – " + stopText
+end function
+
+' "<title> · 7:00 PM – 8:00 PM", or the fallback when nothing is listed.
+function programLine(program as dynamic, fallback as string) as string
+    if program = invalid
+        return fallback
+    end if
+    title = "Program"
+    if program.title <> invalid
+        title = program.title as string
+    end if
+    when = timeRange(program)
+    if when.len() = 0
+        return title
+    end if
+    return title + " · " + when
+end function
+
+function recordingStatusLabel(status as string) as string
+    key = LCase(status.trim())
+    if key = "scheduled"
+        return "Scheduled"
+    else if key = "recording" or key = "in_progress"
+        return "Recording"
+    else if key = "completed"
+        return "Completed"
+    else if key = "failed"
+        return "Failed"
+    else if key = "cancelled" or key = "canceled"
+        return "Cancelled"
+    end if
+    return status
+end function
+
+' -------------------------------------------------------------- content ----
+
+function channelNumber(channel as object) as string
+    if channel.number_override <> invalid
+        return channel.number_override as string
+    else if channel.number <> invalid
+        return channel.number as string
+    end if
+    return ""
+end function
+
+' One row per channel: the Channels list with what is on now, and the
+' Guide with Now / Next. Focus keeps its row when the guide arrives.
+sub buildChannelRows()
+    channels = m.top.channels
+    channelContent = CreateObject("roSGNode", "ContentNode")
+    guideContent = CreateObject("roSGNode", "ContentNode")
+    if channels <> invalid
+        for each channel in channels
+            logoUrl = ""
+            if channel.logo_url <> invalid
+                logoUrl = Prairie.Artwork.preferred(channel.logo_url as string, 200)
+            end if
+            channelId = ""
+            if channel.id <> invalid
+                channelId = channel.id as string
+            end if
+            current = Prairie.LiveTv.currentProgramForChannel(m.top.programs, channelId)
+            nextProgram = Prairie.LiveTv.nextProgramForChannel(m.top.programs, channelId)
+            label = Prairie.LiveTv.channelDisplayLabel(channel)
+            number = channelNumber(channel)
+
+            node = channelContent.createChild("ContentNode")
+            node.title = label
+            node.addFields({ rowKind: "channel", number: number, logoUrl: logoUrl, programLine: programLine(current, "No guide data"), channel: channel })
+
+            row = guideContent.createChild("ContentNode")
+            row.title = label
+            row.addFields({ rowKind: "guide", number: number, logoUrl: logoUrl, nowLine: programLine(current, "Nothing listed"), nextLine: programLine(nextProgram, "Nothing listed"), channel: channel })
+        end for
+    end if
+    setListContent(m.channelList, channelContent)
+    setListContent(m.guideList, guideContent)
+end sub
+
+' Swaps a list's content, keeping the focused row where it can.
+sub setListContent(list as object, content as object)
+    focusIndex = list.itemFocused
+    hadFocus = list.hasFocus()
+    list.content = content
+    count = content.getChildCount()
+    if focusIndex > 0 and focusIndex < count
+        list.jumpToItem = focusIndex
+    end if
+    if hadFocus and count = 0
+        focusSectionDefault()
+    end if
 end sub
 
 sub onChannels()
     channels = m.top.channels
-    content = CreateObject("roSGNode", "ContentNode")
-    columns = 4
-    row = invalid
-    index = 0
-    if channels <> invalid
-        for each channel in channels
-            if index mod columns = 0
-                row = content.createChild("ContentNode")
-            end if
-            node = row.createChild("ContentNode")
-            node.title = Prairie.LiveTv.channelDisplayLabel(channel)
-            number = ""
-            if channel.number_override <> invalid
-                number = channel.number_override as string
-            else if channel.number <> invalid
-                number = channel.number as string
-            end if
-            node.description = number
-            if channel.logo_url <> invalid
-                node.hdPosterUrl = Prairie.Artwork.preferred(channel.logo_url as string, 200)
-            end if
-            node.addFields({ channel: channel })
-            index = index + 1
-        end for
-    end if
-    m.channelList.content = content
+    buildChannelRows()
     if channels <> invalid and channels.count() > 0
         m.focusedChannel = channels[0]
-        updateGuideLabels(channels[0])
-        rebuildGuideList(channels[0])
     else
-        m.nowLabel.text = ""
-        m.nextLabel.text = ""
-        m.guideHeader.text = ""
-        m.guideList.content = CreateObject("roSGNode", "ContentNode")
+        m.focusedChannel = invalid
     end if
+    paintEmpty()
+    refreshStatusHint()
 end sub
 
 sub onPrograms()
-    if m.focusedChannel <> invalid
-        updateGuideLabels(m.focusedChannel)
-        rebuildGuideList(m.focusedChannel)
-    else
-        channels = m.top.channels
-        if channels <> invalid and channels.count() > 0
-            updateGuideLabels(channels[0])
-            rebuildGuideList(channels[0])
-        end if
-    end if
+    buildChannelRows()
+    refreshStatusHint()
 end sub
 
 sub onRecordings()
     recordings = m.top.recordings
     content = CreateObject("roSGNode", "ContentNode")
-    row = content.createChild("ContentNode")
     m.focusedRecording = invalid
     if recordings <> invalid
         for each recording in recordings
-            node = row.createChild("ContentNode")
+            node = content.createChild("ContentNode")
             title = "Recording"
             if recording.title <> invalid and (recording.title as string).len() > 0
                 title = recording.title as string
             end if
             status = ""
             if recording.status <> invalid
-                status = recording.status as string
+                status = recordingStatusLabel(recording.status as string)
             end if
             node.title = title
-            node.description = status
-            node.addFields({ recording: recording })
+            node.addFields({ rowKind: "recording", programLine: timeRange(recording), status: status, recording: recording })
         end for
         if recordings.count() > 0
             m.focusedRecording = recordings[0]
         end if
     end if
-    m.recordingsList.content = content
-    if recordings = invalid or recordings.count() = 0
-        m.recordingsHeader.text = "My Recordings · None scheduled"
-    else
-        m.recordingsHeader.text = "My Recordings · " + recordings.count().toStr()
-    end if
+    setListContent(m.recordingsList, content)
+    paintEmpty()
 end sub
 
-sub rebuildGuideList(channel as object)
-    if channel = invalid or channel.id = invalid
-        m.guideHeader.text = ""
-        m.guideList.content = CreateObject("roSGNode", "ContentNode")
-        return
-    end if
-    channelId = channel.id as string
-    label = Prairie.LiveTv.channelDisplayLabel(channel)
-    m.guideHeader.text = label + " · Upcoming"
-    nowSec = Prairie.LiveTv.nowSeconds()
-    programs = Prairie.LiveTv.activeOrUpcomingProgramsForChannel(m.top.programs, channelId, nowSec)
-    content = CreateObject("roSGNode", "ContentNode")
-    row = content.createChild("ContentNode")
-    for each program in programs
-        node = row.createChild("ContentNode")
-        title = "Program"
-        if program.title <> invalid
-            title = program.title as string
-        end if
-        node.title = title
-        whenText = ""
-        if program.start <> invalid
-            whenText = (program.start as string).left(16).replace("T", " ")
-        end if
-        node.description = whenText
-        node.addFields({ program: program, channel: channel })
-    end for
-    m.guideList.content = content
-end sub
-
-sub updateGuideLabels(channel as object)
-    if channel = invalid or channel.id = invalid
-        m.nowLabel.text = ""
-        m.nextLabel.text = ""
-        refreshStatusHint(false)
-        return
-    end if
-    channelId = channel.id as string
-    current = Prairie.LiveTv.currentProgramForChannel(m.top.programs, channelId)
-    nextProgram = Prairie.LiveTv.nextProgramForChannel(m.top.programs, channelId)
-    if current <> invalid
-        m.nowLabel.text = "Now · " + (current.title as string)
-    else
-        m.nowLabel.text = "Now · No guide data"
-    end if
-    if nextProgram <> invalid
-        m.nextLabel.text = "Next · " + (nextProgram.title as string)
-    else
-        m.nextLabel.text = ""
-    end if
-    refreshStatusHint(current <> invalid)
-end sub
-
-sub refreshStatusHint(hasCurrentProgram = invalid as dynamic)
-    if m.top.activeSection <> "channels"
+' "Replay to record Now" follows the status while the focused channel has a
+' programme on now.
+sub refreshStatusHint()
+    if m.top.activeSection = "recordings"
         m.statusLabel.text = m.baseStatusText
         return
     end if
     showHint = false
-    if hasCurrentProgram <> invalid
-        showHint = hasCurrentProgram = true
-    else if m.focusedChannel <> invalid and m.focusedChannel.id <> invalid
+    if m.focusedChannel <> invalid and m.focusedChannel.id <> invalid
         channelId = m.focusedChannel.id as string
         showHint = Prairie.LiveTv.currentProgramForChannel(m.top.programs, channelId) <> invalid
     end if
@@ -281,50 +370,41 @@ sub focusDefault()
     focusSectionDefault()
 end sub
 
+function listItem(list as object, index as integer) as dynamic
+    if list.content = invalid or index < 0
+        return invalid
+    end if
+    return list.content.getChild(index)
+end function
+
 sub onChannelFocused()
-    selection = m.channelList.rowItemFocused
-    if selection = invalid or selection.count() < 2
-        return
-    end if
-    row = m.channelList.content.getChild(selection[0])
-    if row = invalid
-        return
-    end if
-    item = row.getChild(selection[1])
+    item = listItem(m.channelList, m.channelList.itemFocused)
     if item = invalid or item.channel = invalid
         return
     end if
     m.focusedChannel = item.channel
-    updateGuideLabels(item.channel)
-    rebuildGuideList(item.channel)
+    refreshStatusHint()
 end sub
 
 sub onChannelSelected()
-    selection = m.channelList.rowItemSelected
-    if selection = invalid or selection.count() < 2
-        return
-    end if
-    row = m.channelList.content.getChild(selection[0])
-    if row = invalid
-        return
-    end if
-    item = row.getChild(selection[1])
+    item = listItem(m.channelList, m.channelList.itemSelected)
     if item = invalid or item.channel = invalid
         return
     end if
     m.top.selectedChannel = item.channel
 end sub
 
+sub onGuideFocused()
+    item = listItem(m.guideList, m.guideList.itemFocused)
+    if item = invalid or item.channel = invalid
+        return
+    end if
+    m.focusedChannel = item.channel
+    refreshStatusHint()
+end sub
+
 sub onGuideSelected()
-    selection = m.guideList.rowItemSelected
-    if selection = invalid or selection.count() < 2
-        return
-    end if
-    row = m.guideList.content.getChild(selection[0])
-    if row = invalid
-        return
-    end if
-    item = row.getChild(selection[1])
+    item = listItem(m.guideList, m.guideList.itemSelected)
     if item = invalid or item.channel = invalid
         return
     end if
@@ -332,15 +412,7 @@ sub onGuideSelected()
 end sub
 
 sub onRecordingFocused()
-    selection = m.recordingsList.rowItemFocused
-    if selection = invalid or selection.count() < 2
-        return
-    end if
-    row = m.recordingsList.content.getChild(selection[0])
-    if row = invalid
-        return
-    end if
-    item = row.getChild(selection[1])
+    item = listItem(m.recordingsList, m.recordingsList.itemFocused)
     if item = invalid or item.recording = invalid
         return
     end if
@@ -348,20 +420,43 @@ sub onRecordingFocused()
 end sub
 
 sub onRecordingSelected()
-    selection = m.recordingsList.rowItemSelected
-    if selection = invalid or selection.count() < 2
-        return
-    end if
-    row = m.recordingsList.content.getChild(selection[0])
-    if row = invalid
-        return
-    end if
-    item = row.getChild(selection[1])
+    item = listItem(m.recordingsList, m.recordingsList.itemSelected)
     if item = invalid or item.recording = invalid
         return
     end if
     m.focusedRecording = item.recording
 end sub
+
+' Replay: cancel the focused recording, or record what is on now.
+function onReplay() as boolean
+    if m.top.activeSection = "recordings"
+        recording = m.focusedRecording
+        if recording = invalid or recording.id = invalid
+            return false
+        end if
+        status = ""
+        if recording.status <> invalid
+            status = LCase((recording.status as string).trim())
+        end if
+        if status = "scheduled" or status = "recording"
+            m.top.selectedRecording = recording
+            m.top.cancelRecordingRequested = true
+            return true
+        end if
+        return false
+    end if
+    channel = m.focusedChannel
+    if channel = invalid or channel.id = invalid
+        return false
+    end if
+    current = Prairie.LiveTv.currentProgramForChannel(m.top.programs, channel.id as string)
+    if current = invalid
+        return false
+    end if
+    m.top.recordProgram = current
+    m.top.recordRequested = true
+    return true
+end function
 
 function onKeyEvent(key as string, press as boolean) as boolean
     if not press
@@ -377,33 +472,43 @@ function onKeyEvent(key as string, press as boolean) as boolean
         cycleSection(1)
         return true
     else if key = "replay"
-        section = m.top.activeSection
-        if section = "recordings"
-            recording = m.focusedRecording
-            if recording = invalid or recording.id = invalid
-                return false
-            end if
-            status = ""
-            if recording.status <> invalid
-                status = LCase((recording.status as string).trim())
-            end if
-            if status = "scheduled" or status = "recording"
-                m.top.selectedRecording = recording
-                m.top.cancelRecordingRequested = true
-                return true
-            end if
-            return false
+        return onReplay()
+    end if
+
+    if m.topNav.isInFocusChain()
+        if key = "down"
+            m.tabs[sectionIndex(m.top.activeSection)].setFocus(true)
+            return true
         end if
-        channel = m.focusedChannel
-        if channel = invalid or channel.id = invalid
-            return false
+        return false
+    end if
+
+    tabIndex = focusedTabIndex()
+    if tabIndex >= 0
+        if key = "OK" or key = "play"
+            if m.sectionIds[tabIndex] = m.top.activeSection
+                focusSectionDefault()
+            else
+                m.top.activeSection = m.sectionIds[tabIndex]
+            end if
+        else if key = "left" and tabIndex > 0
+            m.tabs[tabIndex - 1].setFocus(true)
+        else if key = "right" and tabIndex < m.tabs.count() - 1
+            m.tabs[tabIndex + 1].setFocus(true)
+        else if key = "down"
+            list = m.lists[sectionIndex(m.top.activeSection)]
+            if listCount(list) > 0
+                list.setFocus(true)
+            end if
+        else if key = "up"
+            m.topNav.callFunc("focusSelected")
         end if
-        current = Prairie.LiveTv.currentProgramForChannel(m.top.programs, channel.id as string)
-        if current = invalid
-            return false
-        end if
-        m.top.recordProgram = current
-        m.top.recordRequested = true
+        return true
+    end if
+
+    ' The lists hand Up from their first row to the screen.
+    if key = "up"
+        m.tabs[sectionIndex(m.top.activeSection)].setFocus(true)
         return true
     end if
     return false

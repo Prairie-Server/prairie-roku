@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!--
+  MarkupGrid cell for a season's episodes, as on Tizen/webOS (_EpisodeCard in
+  item_detail_screen.dart) at 1.5x: a 16:9 still with 18 px corners and no
+  card behind it, then "2. Title", "Mar 4, 2024 · 42m" and the description.
+  Focus: scale 1.05, a white outline and a soft shadow.
+  itemContent: title, description (meta), overview, hdPosterUrl.
+-->
+<component name="EpisodeTile" extends="Group">
+    <interface>
+        <field id="itemContent" type="node" onChange="onItemContent" />
+        <field id="width" type="float" onChange="onLayout" />
+        <field id="height" type="float" onChange="onLayout" />
+        <field id="focusPercent" type="float" onChange="onFocusChange" />
+        <field id="gridHasFocus" type="bool" onChange="onFocusChange" />
+    </interface>
+    <script type="text/brightscript" uri="EpisodeTile.bs" />
+    <script type="text/brightscript" uri="pkg:/components/Fonts.bs" />
+    <children>
+        <Group id="lift">
+            <Poster id="shadow" uri="pkg:/images/ui/shadow-r24.9.png" opacity="0" />
+            <Poster id="stillBase" uri="pkg:/images/ui/fill-r21.9.png" blendColor="0x1C2430FF" />
+            <Poster id="fallbackIcon" uri="pkg:/images/icons/play.png" width="42" height="42" blendColor="0x9AA3B2FF" />
+            <MaskGroup id="stillMask" maskUri="pkg:/images/ui/mask-still.png">
+                <Poster id="still" loadDisplayMode="scaleToZoom" />
+            </MaskGroup>
+            <Poster id="outline" uri="pkg:/images/ui/outline-r21.9.png" blendColor="0xFFFFFFFF" opacity="0" />
+        </Group>
+        <Label id="caption" color="0xF3EFE6FF" />
+        <Label id="meta" color="0x9AA3B2FF" />
+        <Label id="overview" color="0x9AA3B2FF" wrap="true" maxLines="3" lineSpacing="3" />
+    </children>
+</component>

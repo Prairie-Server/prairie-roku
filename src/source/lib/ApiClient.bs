@@ -133,6 +133,7 @@ namespace Prairie.Api
             headers: buildHeaders(headersOptions),
             body: bodyText,
             timeoutMs: timeoutMs,
+            abandonable: options.abandonable = true,
             path: path
         }
     end function

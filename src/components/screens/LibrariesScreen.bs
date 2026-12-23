@@ -1,52 +1,175 @@
 import "pkg:/source/lib/Theme.bs"
-import "pkg:/source/lib/ArtworkUrl.bs"
+import "pkg:/source/lib/Nav.bs"
+
+' Tiles per row: 1232 / (260 + 16) rounded up (libraries_screen.dart), at 1.5x.
+function tilesPerRow() as integer
+    return 5
+end function
 
 sub init()
-    colors = Prairie.Theme.colors()
-    m.top.findNode("backdrop").color = colors.bg
-    m.eyebrow = m.top.findNode("eyebrow")
-    m.title = m.top.findNode("title")
+    m.colors = Prairie.Theme.colors()
+    m.topNav = m.top.findNode("topNav")
+    m.backButton = m.top.findNode("backButton")
+    m.pageTitle = m.top.findNode("pageTitle")
     m.errorLabel = m.top.findNode("errorLabel")
+    m.statusLabel = m.top.findNode("statusLabel")
     m.libraryList = m.top.findNode("libraryList")
-    m.hint = m.top.findNode("hint")
 
-    m.eyebrow.color = colors.amber
-    m.title.color = colors.ink
-    m.errorLabel.color = colors.danger
-    m.hint.color = colors.muted
+    m.errorLabel.font = prairieFont(21)
+    m.statusLabel.font = prairieFont(21)
+    layoutAppBar(m.backButton, m.pageTitle)
 
     m.top.observeField("libraries", "onLibraries")
-    m.top.observeField("errorText", "onErrorText")
-    m.libraryList.observeField("rowItemSelected", "onLibrarySelected")
+    m.top.observeField("tabId", "onLibraries")
+    m.top.observeField("errorText", "onStatus")
+    m.top.observeField("busy", "onStatus")
+    m.top.observeField("navEntries", "onNavEntries")
+    m.top.observeField("navSelectedId", "onNavEntries")
+    m.top.observeField("profileName", "onNavEntries")
+    m.libraryList.observeField("rowItemSelected", "onTileSelected")
+    m.topNav.observeField("activatedId", "onNavActivated")
+    onNavEntries()
 end sub
 
-sub onErrorText()
-    m.errorLabel.text = m.top.errorText
+function hasNav() as boolean
+    return hasNavEntries(m.top.navEntries)
+end function
+
+' The top bar for a shell tab; otherwise the app bar (Back, "Libraries").
+sub onNavEntries()
+    shown = hasNav()
+    m.topNav.visible = shown
+    m.backButton.visible = not shown
+    m.pageTitle.visible = not shown
+    top = 144
+    if not shown
+        top = 129
+    end if
+    m.libraryList.translation = [25, top]
+    m.errorLabel.translation = [36, top]
+    if not shown
+        return
+    end if
+    m.topNav.entries = navEntriesWithProfile(m.top.navEntries, m.top.profileName)
+    m.topNav.selectedId = m.top.navSelectedId
 end sub
+
+sub onNavActivated()
+    entryId = m.topNav.activatedId
+    if entryId = m.top.navSelectedId
+        focusDefault()
+        return
+    end if
+    m.top.navRequested = entryId
+end sub
+
+' The empty state's wording per tab ("No movies libraries."); "" for the
+' all-libraries list.
+function tabLabel(tabId as string) as string
+    labels = { movies: "movies", series: "series", music: "music", audiobooks: "audiobooks" }
+    label = labels[tabId]
+    if label = invalid
+        return ""
+    end if
+    return label
+end function
+
+' The tile icon for a library: its tab's icon, else one for its own type.
+function libraryIcon(tabId as string, libraryType as string) as string
+    icons = { movies: "movies", series: "series", music: "music", audiobooks: "audiobooks" }
+    if icons[tabId] <> invalid
+        return icons[tabId]
+    end if
+    for each candidate in ["movies", "series", "music", "audiobooks"]
+        if Prairie.Nav.matchesTab(candidate, libraryType)
+            return icons[candidate]
+        end if
+    end for
+    return "film"
+end function
+
+function showsCollections(tabId as string) as boolean
+    return tabId = "" or tabId = "movies" or tabId = "series"
+end function
+
+function libraryTypeOf(library as object) as string
+    if library.type = invalid
+        return ""
+    end if
+    return library.type as string
+end function
 
 sub onLibraries()
-    libraries = m.top.libraries
-    content = CreateObject("roSGNode", "ContentNode")
-    row = content.createChild("ContentNode")
-    if libraries <> invalid
-        for each library in libraries
-            node = row.createChild("ContentNode")
-            node.title = library.name
-            node.description = library.type
-            if library.poster_url <> invalid and (library.poster_url as string).len() > 0
-                node.hdPosterUrl = Prairie.Artwork.preferred(library.poster_url as string, 200)
+    tabId = m.top.tabId
+    tiles = []
+    if type(m.top.libraries) = "roArray"
+        for each library in m.top.libraries
+            libraryType = libraryTypeOf(library)
+            if tabId = "" or Prairie.Nav.matchesTab(tabId, libraryType)
+                name = ""
+                if library.name <> invalid
+                    name = library.name as string
+                end if
+                tiles.push({ title: name, icon: libraryIcon(tabId, libraryType), library: library, isCollections: false })
             end if
-            node.addFields({ library: library })
         end for
     end if
+    if tiles.count() > 0 and showsCollections(tabId)
+        tiles.push({ title: "Collections", icon: "folder", library: invalid, isCollections: true })
+    end if
+
+    content = CreateObject("roSGNode", "ContentNode")
+    row = invalid
+    for i = 0 to tiles.count() - 1
+        if i mod tilesPerRow() = 0
+            row = content.createChild("ContentNode")
+        end if
+        tile = tiles[i]
+        node = row.createChild("ContentNode")
+        node.title = tile.title
+        node.addFields({ icon: tile.icon, isCollections: tile.isCollections })
+        if tile.library <> invalid
+            node.addFields({ library: tile.library })
+        end if
+    end for
     m.libraryList.content = content
+    onStatus()
+end sub
+
+function hasTiles() as boolean
+    return m.libraryList.content <> invalid and m.libraryList.content.getChildCount() > 0
+end function
+
+' Loading, the empty state ("No movies libraries.") or the read's error.
+sub onStatus()
+    loaded = type(m.top.libraries) = "roArray"
+    m.errorLabel.text = ""
+    m.statusLabel.text = ""
+    if m.top.busy and not loaded
+        m.statusLabel.text = "Loading…"
+    else if not loaded
+        m.errorLabel.text = m.top.errorText
+    else if not hasTiles()
+        label = tabLabel(m.top.tabId)
+        if label.len() > 0
+            m.statusLabel.text = "No " + label + " libraries."
+        else
+            m.statusLabel.text = "No libraries yet."
+        end if
+    end if
 end sub
 
 sub focusDefault()
-    m.libraryList.setFocus(true)
+    if hasTiles()
+        m.libraryList.setFocus(true)
+    else if hasNav()
+        m.topNav.callFunc("focusSelected")
+    else
+        m.backButton.setFocus(true)
+    end if
 end sub
 
-sub onLibrarySelected()
+sub onTileSelected()
     selection = m.libraryList.rowItemSelected
     if selection = invalid or selection.count() < 2
         return
@@ -56,21 +179,45 @@ sub onLibrarySelected()
         return
     end if
     item = row.getChild(selection[1])
-    if item = invalid or item.library = invalid
+    if item = invalid
         return
     end if
-    m.top.selectedLibrary = item.library
+    if item.isCollections = true
+        m.top.openCollections = true
+    else if item.hasField("library")
+        m.top.selectedLibrary = item.library
+    end if
 end sub
 
 function onKeyEvent(key as string, press as boolean) as boolean
     if not press
         return false
     end if
-    if key = "back"
+    if key = "up" and m.libraryList.isInFocusChain()
+        ' Reached only from the first row of tiles.
+        if hasNav()
+            m.topNav.callFunc("focusSelected")
+        else
+            m.backButton.setFocus(true)
+        end if
+        return true
+    else if key = "down" and (m.topNav.isInFocusChain() or m.backButton.hasFocus())
+        if hasTiles()
+            m.libraryList.setFocus(true)
+        end if
+        return true
+    else if key = "OK" and m.backButton.hasFocus()
         m.top.backRequested = true
         return true
     else if key = "options"
         m.top.openCollections = true
+        return true
+    else if key = "back"
+        if (m.topNav.isInFocusChain() or m.backButton.hasFocus()) and hasTiles()
+            m.libraryList.setFocus(true)
+            return true
+        end if
+        m.top.backRequested = true
         return true
     end if
     return false

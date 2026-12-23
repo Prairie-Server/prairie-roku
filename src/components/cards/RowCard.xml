@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!--
+  RowList item for the rows screen (For You, Calendar, Requests): a HomeCard
+  poster / explore card plus what those rows add, as on Tizen/webOS at 1.5x:
+
+  - label badges (poster_card.dart _LabelBadge): amber pills with dark Sora
+    15 text pinned to the art's top-left, such as a calendar card's PREMIERE.
+    itemContent.badges is an array of labels.
+  - cardKind "brand" (brand_card.dart): a studio, network or genre tile,
+    420 x 237, its logo fitted inside or its name in Fraunces when it has no
+    logo (or the logo fails to load).
+
+  Other itemContent fields are HomeCard's. Focus: scale 1.05, a white (90%)
+  outline and a soft drop shadow, as on HomeCard.
+-->
+<component name="RowCard" extends="Group">
+    <interface>
+        <field id="itemContent" type="node" onChange="onItemContent" />
+        <field id="width" type="float" onChange="onLayout" />
+        <field id="height" type="float" onChange="onLayout" />
+        <field id="focusPercent" type="float" onChange="onFocusChange" />
+        <field id="rowFocusPercent" type="float" onChange="onFocusChange" />
+        <field id="rowListHasFocus" type="bool" onChange="onFocusChange" />
+    </interface>
+    <script type="text/brightscript" uri="RowCard.bs" />
+    <script type="text/brightscript" uri="pkg:/components/Fonts.bs" />
+    <children>
+        <HomeCard id="card" />
+        <Group id="badgeLift">
+            <LayoutGroup id="badges" translation="[9, 9]" layoutDirection="horiz" itemSpacings="[6]" />
+        </Group>
+        <Group id="brand" visible="false">
+            <Poster id="brandShadow" uri="pkg:/images/ui/shadow-r24.9.png" opacity="0" />
+            <Poster id="brandFill" uri="pkg:/images/ui/fill-r21.9.png" blendColor="0x1C2430FF" />
+            <Poster id="brandHairline" uri="pkg:/images/ui/outline-r21.9.png" blendColor="0xF3EFE6FF" opacity="0.1" />
+            <Poster id="brandLogo" loadDisplayMode="scaleToFit" />
+            <Label id="brandName" horizAlign="center" vertAlign="center" wrap="true" maxLines="2" color="0xFFFFFFFF" />
+            <Poster id="brandOutline" uri="pkg:/images/ui/outline-r21.9.png" blendColor="0xFFFFFFFF" opacity="0" />
+        </Group>
+    </children>
+</component>

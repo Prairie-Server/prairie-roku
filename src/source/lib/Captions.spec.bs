@@ -1,0 +1,174 @@
+namespace tests
+    @suite("Prairie.Captions")
+    class CaptionsSuite extends rooibos.BaseTestSuite
+
+        private function vtt(lines as object) as string
+            return lines.join(Chr(10))
+        end function
+
+        @describe("cleanText")
+        @it("removes override tags and keeps their place")
+        sub _()
+            cleaned = Prairie.Captions.cleanText("{\an8}Hello")
+            m.assertEqual(cleaned.text, "Hello")
+            m.assertEqual(cleaned.place, "top")
+            cleaned = Prairie.Captions.cleanText("{\i1\an5}Hi{\i0} there")
+            m.assertEqual(cleaned.text, "Hi there")
+            m.assertEqual(cleaned.place, "middle")
+            m.assertEqual(Prairie.Captions.cleanText("{\an2}Low").place, "bottom")
+            m.assertEqual(Prairie.Captions.cleanText("{\an8}").text, "")
+        end sub
+
+        @it("keeps other braces and drops markup and entities")
+        sub _()
+            m.assertEqual(Prairie.Captions.cleanText("{laughs} Hi").text, "{laughs} Hi")
+            m.assertEqual(Prairie.Captions.cleanText("<i>Salt</i> &amp; <c.yellow>pepper</c>").text, "Salt & pepper")
+            m.assertEqual(Prairie.Captions.cleanText("1 < 2 &lt;3").text, "1 < 2 <3")
+            m.assertEqual(Prairie.Captions.cleanText("One\NTwo\hhalf").text, "One" + Chr(10) + "Two half")
+            m.assertEqual(Prairie.Captions.cleanText("plain").place, "")
+        end sub
+
+        @describe("parseVtt")
+        @it("reads cues, settings and tags")
+        sub _()
+            cues = Prairie.Captions.parseVtt(m.vtt([
+                "WEBVTT",
+                "",
+                "NOTE made by hand",
+                "",
+                "1",
+                "00:01.000 --> 00:02.500",
+                "First",
+                "line two",
+                "",
+                "01:00:03,250 --> 01:00:04.000 line:0 align:left",
+                "Up here",
+                "",
+                "01:00:05.000 --> 01:00:06.000",
+                "{\an8}Tagged",
+                "",
+                "01:00:07.000 --> 01:00:08.000",
+                "{\an8}",
+                ""
+            ]))
+            m.assertEqual(cues.count(), 3)
+            m.assertEqual(cues[0].start, 1.0)
+            m.assertEqual(cues[0].finish, 2.5)
+            m.assertEqual(cues[0].text, "First" + Chr(10) + "line two")
+            m.assertEqual(cues[0].place, "bottom")
+            m.assertEqual(cues[1].start, 3603.25)
+            m.assertEqual(cues[1].place, "top")
+            m.assertEqual(cues[2].text, "Tagged")
+            m.assertEqual(cues[2].place, "top")
+        end sub
+
+        @it("sorts cues and skips broken times and blank padding")
+        sub _()
+            cues = Prairie.Captions.parseVtt(m.vtt([
+                "WEBVTT",
+                "",
+                "",
+                "00:09.000 --> 00:10.000",
+                "Later",
+                "",
+                "00:02.000 --> 00:03.000",
+                "Sooner",
+                "",
+                "00:05.000 --> 00:04.000",
+                "Backwards",
+                "",
+                "nonsense --> 00:04.000",
+                "Broken",
+                "",
+                "00: --> 00:04.000",
+                "Broken"
+            ]))
+            m.assertEqual(cues.count(), 2)
+            m.assertEqual(cues[0].text, "Sooner")
+            m.assertEqual(Prairie.Captions.parseVtt("").count(), 0)
+        end sub
+
+        @describe("placeFromSettings")
+        @it("places lines and percentages")
+        sub _()
+            m.assertEqual(Prairie.Captions.placeFromSettings("align:left line:0"), "top")
+            m.assertEqual(Prairie.Captions.placeFromSettings("line:-1"), "bottom")
+            m.assertEqual(Prairie.Captions.placeFromSettings("line:10%"), "top")
+            m.assertEqual(Prairie.Captions.placeFromSettings("line:50%,center"), "middle")
+            m.assertEqual(Prairie.Captions.placeFromSettings("line:90%"), "bottom")
+            m.assertEqual(Prairie.Captions.placeFromSettings(""), "bottom")
+        end sub
+
+        @describe("shownAt")
+        @it("finds the cues on screen and stacks overlapping ones")
+        sub _()
+            cues = [
+                { start: 1.0, finish: 4.0, text: "A", place: "bottom" },
+                { start: 2.0, finish: 3.0, text: "B", place: "bottom" },
+                { start: 2.0, finish: 3.0, text: "B", place: "top" },
+                { start: 2.5, finish: 3.0, text: "Sign", place: "middle" },
+                { start: 8.0, finish: 9.0, text: "C", place: "bottom" }
+            ]
+            m.assertEqual(Prairie.Captions.shownAt(cues, 0.5).bottom, "")
+            m.assertEqual(Prairie.Captions.shownAt(cues, 1.0).bottom, "A")
+            shown = Prairie.Captions.shownAt(cues, 2.6)
+            m.assertEqual(shown.bottom, "A" + Chr(10) + "B")
+            m.assertEqual(shown.top, "B")
+            m.assertEqual(shown.middle, "Sign")
+            m.assertEqual(Prairie.Captions.shownAt(cues, 4.0).bottom, "")
+            m.assertEqual(Prairie.Captions.shownAt(cues, 8.5).bottom, "C")
+            m.assertEqual(Prairie.Captions.shownAt([], 1.0).bottom, "")
+        end sub
+
+        @describe("tracks")
+        @it("lists the tracks with a text file")
+        sub _()
+            rows = Prairie.Captions.tracksFrom([
+                { track_id: "a", language: "eng", label: "English", url: "/stream/s1/subtitles/0.vtt?file_id=42", forced: false },
+                { track_id: "b", language: "eng", label: "English", url: "/stream/s1/subtitles/1.ass?file_id=42", forced: true },
+                { track_id: "c", language: "eng", label: "PGS", url: "/stream/s1/subtitles/2.sup?file_id=42" },
+                { track_id: "d", language: "spa", label: "Spanish", delivery: "burn_in_only" },
+                { track_id: "e", language: "fre", label: "French", url: "/stream/s1/subtitles/4.vtt", unplayable: true },
+                { track_id: "f", language: "spa", label: "", url: "/stream/s1/subtitles/5.vtt", hearing_impaired: true },
+                invalid
+            ], "https://prairie.example", "tok")
+            m.assertEqual(rows.count(), 3)
+            m.assertEqual(rows[0].url, "https://prairie.example/stream/s1/subtitles/0.vtt?file_id=42&token=tok")
+            m.assertEqual(rows[0].label, "English")
+            m.assertEqual(rows[1].url, "https://prairie.example/stream/s1/subtitles/1.vtt?file_id=42&token=tok")
+            m.assertEqual(rows[1].label, "English · Forced")
+            m.assertEqual(rows[2].label, "Spanish · SDH")
+            m.assertEqual(Prairie.Captions.tracksFrom(invalid, "https://prairie.example", invalid).count(), 0)
+        end sub
+
+        @it("finds the same track, then a full one in the language")
+        sub _()
+            rows = [
+                { id: "a", language: "eng", forced: true },
+                { id: "b", language: "eng", forced: false },
+                { id: "c", language: "spa", forced: true }
+            ]
+            m.assertEqual(Prairie.Captions.matchTrack(rows, "a", "en"), 0)
+            m.assertEqual(Prairie.Captions.matchTrack(rows, "gone", "en"), 1)
+            m.assertEqual(Prairie.Captions.matchTrack(rows, "", "spa"), 2)
+            m.assertEqual(Prairie.Captions.matchTrack(rows, "", "fre"), -1)
+            m.assertEqual(Prairie.Captions.matchTrack(rows, "", ""), -1)
+            m.assertTrue(Prairie.Captions.isOnlyOne(rows, "es"))
+            m.assertFalse(Prairie.Captions.isOnlyOne(rows, "en"))
+        end sub
+
+        @describe("style")
+        @it("follows the TV's caption settings")
+        sub _()
+            plain = Prairie.Captions.style({})
+            m.assertEqual(plain.size, 48)
+            m.assertEqual(plain.color, "0xFFFFFFFF")
+            m.assertEqual(plain.background, "0x000000BF")
+            chosen = Prairie.Captions.style({ size: "Extra Large", color: "Yellow", opacity: "75%", backgroundColor: "Blue", backgroundOpacity: "Off" })
+            m.assertEqual(chosen.size, 70)
+            m.assertEqual(chosen.color, "0xFFFF00BF")
+            m.assertEqual(chosen.background, "0x0000FF00")
+        end sub
+
+    end class
+end namespace

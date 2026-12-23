@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!--
+  Add server: the address (with optional protocol and port) of a Prairie
+  server, checked before sign-in opens for it. Mirrors the Tizen/webOS
+  ManualServerScreen (screens/manual_server_screen.dart) at 1.5x: a header
+  (Back and "Add server"), then a centred 768 px column: "Server address",
+  the field, the error, Advanced options (protocol chips Auto / HTTPS / HTTP
+  and a port field), a note on encryption and Continue. The column is laid
+  out top to bottom as parts show and hide.
+-->
+<component name="AddServerScreen" extends="Group">
+    <interface>
+        <field id="initialServerUrl" type="string" value="" onChange="onInitialServerUrl" />
+        <field id="busy" type="bool" value="false" onChange="onBusy" />
+        <field id="errorText" type="string" value="" onChange="onErrorText" />
+        <field id="submitRequest" type="assocarray" />
+        <field id="backRequested" type="boolean" value="false" alwaysNotify="true" />
+        <function name="focusDefault" />
+    </interface>
+    <script type="text/brightscript" uri="AddServerScreen.bs" />
+    <script type="text/brightscript" uri="pkg:/components/Fonts.bs" />
+    <script type="text/brightscript" uri="pkg:/components/KeyboardInput.bs" />
+    <children>
+        <Poster id="backdrop" uri="pkg:/images/ui/page-bg.png" width="1920" height="1080" />
+
+        <PrairieButton id="backButton" translation="[54, 36]" text="Back" icon="arrow-left" compact="true" />
+        <Label id="title" text="Add server" translation="[200, 36]" height="57" vertAlign="center" color="0xF3EFE6FF" />
+
+        <Group id="column" translation="[576, 0]">
+            <Label id="serverUrlLabel" text="Server address" height="30" color="0xF3EFE6FF" />
+            <PrairieTextField
+                id="serverUrl"
+                width="768"
+                hintText="prairie.example.com or 192.168.1.20"
+                maxTextLength="200"
+            />
+            <Label id="errorLabel" text="" width="768" wrap="true" color="0xE07070FF" />
+            <PrairieButton id="advancedButton" text="Advanced options" icon="advanced" />
+            <Group id="advancedRow">
+                <PrairieButton id="schemeAuto" text="Auto" compact="true" />
+                <PrairieButton id="schemeHttps" text="HTTPS" compact="true" />
+                <PrairieButton id="schemeHttp" text="HTTP" compact="true" />
+                <PrairieTextField id="port" width="270" hintText="Port: auto" maxTextLength="5" />
+            </Group>
+            <Label id="noteLabel" text="" width="768" wrap="true" color="0x9AA3B2FF" />
+            <PrairieButton id="continueButton" text="Continue" primary="true" minWidth="768" />
+        </Group>
+    </children>
+</component>

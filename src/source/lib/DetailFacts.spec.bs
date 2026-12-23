@@ -1,0 +1,108 @@
+namespace tests
+    @suite("Prairie.DetailFacts")
+    class DetailFactsSuite extends rooibos.BaseTestSuite
+
+        @describe("labels")
+        @it("names the type and its genres")
+        sub _()
+            m.assertEqual(Prairie.DetailFacts.typeLabel("movie"), "Movie")
+            m.assertEqual(Prairie.DetailFacts.typeLabel("Series"), "TV Show")
+            m.assertEqual(Prairie.DetailFacts.typeLabel("episode"), "Episode")
+            m.assertEqual(Prairie.DetailFacts.typeLabel("season"), "Season")
+            m.assertEqual(Prairie.DetailFacts.typeLabel("documentary"), "Documentary")
+            m.assertEqual(Prairie.DetailFacts.typeLabel(""), "Title")
+            m.assertEqual(Prairie.DetailFacts.typeLabel(invalid), "Title")
+            m.assertEqual(Prairie.DetailFacts.sourcesLine({ type: "movie", genres: ["Drama", "Thriller", "Crime"] }), "Movie · Drama · Thriller")
+            m.assertEqual(Prairie.DetailFacts.sourcesLine({ type: "series", genres: [{ name: "Comedy" }] }), "TV Show · Comedy")
+            m.assertEqual(Prairie.DetailFacts.sourcesLine({ type: "movie" }), "Movie")
+            episode = { type: "episode", series_title: "Percy Jackson", season_number: 1, episode_number: 3, genres: ["Fantasy"] }
+            m.assertEqual(Prairie.DetailFacts.sourcesLine(episode), "Percy Jackson · S1 · E3")
+            m.assertEqual(Prairie.DetailFacts.sourcesLine({ type: "episode", series_title: "Percy Jackson" }), "Percy Jackson")
+            m.assertEqual(Prairie.DetailFacts.sourcesLine({ type: "episode", genres: ["Fantasy"] }), "Episode · Fantasy")
+        end sub
+
+        @describe("facts")
+        @it("lists movie and series facts")
+        sub _()
+            movie = { type: "movie", year: 2024, runtime: 112, rating_imdb: 7.84, versions: [{ file_id: 1, resolution: "2160p", hdr: true }] }
+            m.assertEqual(Prairie.DetailFacts.factsLine(movie, 0), "2024 · 1h 52m · 7.8 · 4K · HDR")
+            movie.user_data = { last_file_id: 2 }
+            movie.versions.push({ file_id: 2, resolution: "1080p" })
+            m.assertEqual(Prairie.DetailFacts.factsLine(movie, 0), "2024 · 1h 52m · 7.8 · HD")
+            series = { type: "series", year: 2019, season_count: 2, episode_count: 1, rating_imdb: 8.6 }
+            m.assertEqual(Prairie.DetailFacts.factsLine(series, 3), "2019 · 3 Seasons · 1 Episode · 8.6")
+            m.assertEqual(Prairie.DetailFacts.factsLine(series, 0), "2019 · 2 Seasons · 1 Episode · 8.6")
+            m.assertEqual(Prairie.DetailFacts.factsLine({ type: "movie" }, 0), "")
+            m.assertEqual(Prairie.DetailFacts.resolutionLabel("4320p"), "8K")
+            m.assertEqual(Prairie.DetailFacts.resolutionLabel("480"), "SD")
+            m.assertEqual(Prairie.DetailFacts.resolutionLabel("weird"), "")
+            m.assertEqual(Prairie.DetailFacts.resolutionLabel(invalid), "")
+            m.assertInvalid(Prairie.DetailFacts.preferredVersion({ versions: [] }))
+        end sub
+
+        @describe("ratings and people")
+        @it("joins ratings, crew and cast")
+        sub _()
+            detail = { type: "movie", community_rating: { average: 4.24, count: 17 }, rating_rt_critic: 91, rating_rt_audience: 85 }
+            m.assertEqual(Prairie.DetailFacts.ratingsLine(detail), "Community 4.2/5 (17) · Critics 91% · Audience 85%")
+            m.assertEqual(Prairie.DetailFacts.ratingsLine({}), "")
+            crew = [{ name: "A", job: "Director" }, { name: "A", job: "Co-Director" }, { name: "B", job: "Writer" }, { name: "C", job: "director" }, { name: "D", job: "Director" }, { name: "E", job: "Director" }]
+            m.assertEqual(Prairie.DetailFacts.crewLine({ type: "movie", crew: crew }), "Directed by A, C, D")
+            m.assertEqual(Prairie.DetailFacts.crewLine({ type: "series", crew: [{ name: "Z", job: "Creator" }] }), "Created by Z")
+            m.assertEqual(Prairie.DetailFacts.crewLine({ type: "movie" }), "")
+            cast = [{ name: "X" }, { name: "Y" }, { name: "" }, { name: "Z" }, { name: "W" }]
+            m.assertEqual(Prairie.DetailFacts.starringLine({ cast: cast }), "Starring X, Y, Z")
+            m.assertEqual(Prairie.DetailFacts.starringLine({}), "")
+        end sub
+
+        @describe("series play")
+        @it("picks the next-up episode and labels Play")
+        sub _()
+            first = { season_number: 2, episode_number: 1, user_state: { played: true } }
+            second = { season_number: 2, episode_number: 2 }
+            third = { season_number: 2, episode_number: 3, position_seconds: 600, duration_seconds: 1800 }
+            m.assertEqual(Prairie.DetailFacts.nextUpEpisode([first, second, third]).episode_number, 3)
+            m.assertEqual(Prairie.DetailFacts.nextUpEpisode([first, second]).episode_number, 2)
+            m.assertEqual(Prairie.DetailFacts.nextUpEpisode([first]).episode_number, 1)
+            m.assertInvalid(Prairie.DetailFacts.nextUpEpisode([]))
+            m.assertFalse(Prairie.DetailFacts.isInProgress({ position_seconds: 10, duration_seconds: 100 }))
+            m.assertFalse(Prairie.DetailFacts.isInProgress({ position_seconds: 99, duration_seconds: 100 }))
+            m.assertFalse(Prairie.DetailFacts.isInProgress("x"))
+            m.assertEqual(Prairie.DetailFacts.playLabel(third), "Resume S2 · E3")
+            m.assertEqual(Prairie.DetailFacts.playLabel(second), "Play S2 · E2")
+            m.assertEqual(Prairie.DetailFacts.playLabel({ season_number: 1 }), "Play")
+            m.assertEqual(Prairie.DetailFacts.playLabel({ user_data: { is_in_progress: true } }), "Resume")
+            m.assertEqual(Prairie.DetailFacts.playLabel(invalid), "Play")
+        end sub
+
+        @describe("movie resume")
+        @it("labels Resume with the saved position")
+        sub _()
+            m.assertEqual(Prairie.DetailFacts.moviePlayLabel({ user_data: { position_seconds: 754, duration_seconds: 6000 } }), "Resume 12:34")
+            m.assertEqual(Prairie.DetailFacts.moviePlayLabel({ user_data: { position_seconds: 3723, duration_seconds: 7200 } }), "Resume 1:02:03")
+            m.assertEqual(Prairie.DetailFacts.moviePlayLabel({ user_data: { position_seconds: 20, duration_seconds: 6000 } }), "Play")
+            m.assertEqual(Prairie.DetailFacts.moviePlayLabel({ user_data: { position_seconds: 5900, duration_seconds: 6000 } }), "Play")
+            m.assertEqual(Prairie.DetailFacts.moviePlayLabel({ user_data: { position_seconds: 20, is_in_progress: true } }), "Resume 0:20")
+            m.assertEqual(Prairie.DetailFacts.moviePlayLabel({}), "Play")
+            m.assertEqual(Prairie.DetailFacts.moviePlayLabel(invalid), "Play")
+            m.assertEqual(Prairie.DetailFacts.resumeSeconds("x"), -1.0)
+        end sub
+
+        @describe("details table")
+        @it("lists genres, studios, networks, dates and status")
+        sub _()
+            rows = Prairie.DetailFacts.detailsRows({ type: "movie", genres: ["Drama", "Crime"], studios: [{ name: "A24" }], release_date: "2024-03-04" })
+            m.assertEqual(rows.count(), 3)
+            m.assertEqual(rows[0].value, "Drama, Crime")
+            m.assertEqual(rows[1].label, "Studios")
+            m.assertEqual(rows[2].label, "Released")
+            m.assertEqual(rows[2].value, "Mar 4, 2024")
+            series = Prairie.DetailFacts.detailsRows({ type: "series", networks: ["HBO"], first_air_date: "2019-01-02", show_status: "Ended" })
+            m.assertEqual(series[0].label, "Networks")
+            m.assertEqual(series[1].label, "First Aired")
+            m.assertEqual(series[2].value, "Ended")
+            m.assertEqual(Prairie.DetailFacts.detailsRows({ type: "movie" }).count(), 0)
+        end sub
+
+    end class
+end namespace

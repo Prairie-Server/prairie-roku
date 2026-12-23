@@ -1,3 +1,5 @@
+import "pkg:/source/lib/Catalog.bs"
+
 namespace Prairie.Home
 
     ' Cards a Home row shows before its trailing "Explore all" card.
@@ -86,16 +88,22 @@ namespace Prairie.Home
                 if section.featured = true
                     item.featured = true
                 end if
+                hidden = false
                 if type(section.items) = "roArray"
                     filtered = []
-                    for each entry in section.items
+                    shown = Prairie.Catalog.withoutEbooks(section.items)
+                    ' A row of nothing but ebooks goes altogether.
+                    hidden = shown.count() = 0 and section.items.count() > 0
+                    for each entry in shown
                         if type(entry) = "roAssociativeArray" and filtered.count() < rowMaxItems()
                             filtered.push(entry)
                         end if
                     end for
                     item.items = filtered
                 end if
-                sections.push(item)
+                if not hidden
+                    sections.push(item)
+                end if
             end if
         end for
         return sections

@@ -1,0 +1,150 @@
+import "pkg:/source/lib/Theme.bs"
+
+' Shadow 9-patch padding (build-ui-art.mjs PAD), as on HomeCard.
+function rowCardShadowPad() as integer
+    return 64
+end function
+
+' Room inside the cell for the focused card's growth and outline: HomeCard
+' draws its card this far in, and brand cells are this much wider each side.
+function cardInset() as integer
+    return 12
+end function
+
+' Label badge geometry (_LabelBadge x 1.5): 30 tall, 9 px side padding.
+function badgeHeight() as integer
+    return 30
+end function
+
+sub init()
+    m.colors = Prairie.Theme.colors()
+    m.card = m.top.findNode("card")
+    m.badgeLift = m.top.findNode("badgeLift")
+    m.badges = m.top.findNode("badges")
+    m.brand = m.top.findNode("brand")
+    m.brandShadow = m.top.findNode("brandShadow")
+    m.brandFill = m.top.findNode("brandFill")
+    m.brandHairline = m.top.findNode("brandHairline")
+    m.brandLogo = m.top.findNode("brandLogo")
+    m.brandName = m.top.findNode("brandName")
+    m.brandOutline = m.top.findNode("brandOutline")
+    m.brandName.font = prairieDisplayFont(33)
+    m.isBrand = false
+    m.brandLogo.observeField("loadStatus", "onLogoStatus")
+end sub
+
+sub onItemContent()
+    content = m.top.itemContent
+    if content = invalid
+        return
+    end if
+    m.isBrand = content.hasField("cardKind") and content.cardKind = "brand"
+    m.brand.visible = m.isBrand
+    m.card.visible = not m.isBrand
+    if m.isBrand
+        paintBrand(content)
+    else
+        m.card.itemContent = content
+    end if
+    buildBadges(content)
+    onLayout()
+end sub
+
+sub paintBrand(content as object)
+    name = ""
+    if content.title <> invalid
+        name = content.title
+    end if
+    m.brandName.text = name
+    logo = ""
+    if content.hdPosterUrl <> invalid
+        logo = content.hdPosterUrl
+    end if
+    m.brandLogo.uri = logo
+    m.brandLogo.visible = logo.len() > 0
+    m.brandName.visible = logo.len() = 0
+end sub
+
+' A logo that fails to load gives way to the brand's name.
+sub onLogoStatus()
+    if m.brandLogo.loadStatus = "failed"
+        m.brandLogo.visible = false
+        m.brandName.visible = true
+    end if
+end sub
+
+sub buildBadges(content as object)
+    while m.badges.getChildCount() > 0
+        m.badges.removeChildIndex(0)
+    end while
+    if m.isBrand or not content.hasField("badges") or type(content.badges) <> "roArray"
+        return
+    end if
+    height = badgeHeight()
+    for each text in content.badges
+        pill = m.badges.createChild("Group")
+        fill = pill.createChild("Poster")
+        fill.uri = "pkg:/images/ui/fill-r15.9.png"
+        fill.blendColor = m.colors.amber
+        fill.height = height
+        label = pill.createChild("Label")
+        label.font = prairieFont(15)
+        label.color = m.colors.bg
+        label.text = text
+        label.height = height
+        label.vertAlign = "center"
+        label.translation = [9, 0]
+        fill.width = 9 + label.boundingRect().width + 9
+    end for
+end sub
+
+sub onLayout()
+    width = m.top.width
+    height = m.top.height
+    if width <= 0 or height <= 0
+        return
+    end if
+    m.card.width = width
+    m.card.height = height
+    inset = cardInset()
+    m.badgeLift.translation = [inset, inset]
+    m.badgeLift.scaleRotateCenter = [width / 2, height / 2]
+    m.brand.translation = [inset, inset]
+    width = width - inset * 2
+    m.brand.scaleRotateCenter = [width / 2, height / 2]
+
+    pad = rowCardShadowPad()
+    m.brandShadow.translation = [-pad, -pad + 18]
+    m.brandShadow.width = width + pad * 2
+    m.brandShadow.height = height + pad * 2
+    for each node in [m.brandFill, m.brandHairline, m.brandOutline]
+        node.width = width
+        node.height = height
+    end for
+    ' The logo sits inside 54 / 48 px padding (36 / 32 x 1.5).
+    m.brandLogo.translation = [54, 48]
+    m.brandLogo.width = width - 108
+    m.brandLogo.height = height - 96
+    m.brandName.translation = [24, 0]
+    m.brandName.width = width - 48
+    m.brandName.height = height
+    onFocusChange()
+end sub
+
+sub onFocusChange()
+    rowFocus = m.top.rowFocusPercent
+    focus = m.top.focusPercent
+    hasFocus = m.top.rowListHasFocus
+    m.card.rowFocusPercent = rowFocus
+    m.card.focusPercent = focus
+    m.card.rowListHasFocus = hasFocus
+    amount = 0.0
+    if hasFocus
+        amount = focus * rowFocus
+    end if
+    scale = 1 + 0.05 * amount
+    m.badgeLift.scale = [scale, scale]
+    m.brand.scale = [scale, scale]
+    m.brandOutline.opacity = 0.9 * amount
+    m.brandShadow.opacity = amount
+end sub

@@ -1,0 +1,70 @@
+namespace tests
+    @suite("Prairie.HomeCards")
+    class HomeCardsSuite extends rooibos.BaseTestSuite
+
+        @describe("row kind")
+        @it("uses landscape cards for continue, next up and on deck")
+        sub _()
+            m.assertTrue(Prairie.HomeCards.isLandscapeSection("continue_watching"))
+            m.assertTrue(Prairie.HomeCards.isLandscapeSection("Next_Up"))
+            m.assertTrue(Prairie.HomeCards.isLandscapeSection(" on_deck "))
+            m.assertFalse(Prairie.HomeCards.isLandscapeSection("trending"))
+            m.assertFalse(Prairie.HomeCards.isLandscapeSection(invalid))
+        end sub
+
+        @describe("subtitles")
+        @it("matches the Tizen/webOS card wording")
+        sub _()
+            episode = { series_title: "Severance", season_number: 2, episode_number: 3, year: 2025 }
+            m.assertEqual(Prairie.HomeCards.subtitle(episode), "Severance · S2E3")
+            m.assertEqual(Prairie.HomeCards.landscapeSubtitle(episode), "Severance · S2E3")
+            m.assertEqual(Prairie.HomeCards.landscapeSubtitle({ series_title: "Severance" }), "Severance")
+            movie = { year: 2024, rating_imdb: 7.84, type: "movie" }
+            m.assertEqual(Prairie.HomeCards.subtitle(movie), "2024 · IMDb 7.8")
+            m.assertEqual(Prairie.HomeCards.landscapeSubtitle(movie), "2024 · IMDb 7.8")
+            m.assertEqual(Prairie.HomeCards.subtitle({ rating_imdb: 8 }), "IMDb 8.0")
+            m.assertEqual(Prairie.HomeCards.subtitle({ type: "series" }), "series")
+            m.assertEqual(Prairie.HomeCards.subtitle({}), "")
+            m.assertEqual(Prairie.HomeCards.subtitle({ year: "2024" }), "")
+        end sub
+
+        @describe("progress")
+        @it("keeps a subtitle the caller already worded")
+        sub _()
+            m.assertEqual(Prairie.HomeCards.subtitle({ card_subtitle: "Processing", year: 1995 }), "Processing")
+            m.assertEqual(Prairie.HomeCards.subtitle({ card_subtitle: "", year: 1995 }), "1995")
+        end sub
+
+        @it("reports time left and the watched fraction")
+        sub _()
+            item = { duration_seconds: 7200, position_seconds: 3300 }
+            m.assertEqual(Prairie.HomeCards.remainingLabel(item), "1h 5m left")
+            m.assertEqual(Prairie.HomeCards.remainingLabel({ duration_seconds: 1800, position_seconds: 0 }), "30m left")
+            m.assertEqual(Prairie.HomeCards.remainingLabel({ duration_seconds: 1800 }), "")
+            m.assertEqual(Prairie.HomeCards.remainingLabel({ duration_seconds: 100, position_seconds: 100 }), "")
+            fraction = Prairie.HomeCards.progress(item)
+            m.assertTrue(fraction > 0.45 and fraction < 0.46)
+            m.assertEqual(Prairie.HomeCards.progress({ duration_seconds: 10, position_seconds: 20 }), 1.0)
+            m.assertEqual(Prairie.HomeCards.progress({ duration_seconds: 0, position_seconds: 5 }), -1.0)
+            m.assertEqual(Prairie.HomeCards.progress({}), -1.0)
+            m.assertTrue(Prairie.HomeCards.showsLandscapeProgress(0.5))
+            m.assertFalse(Prairie.HomeCards.showsLandscapeProgress(0.01))
+            m.assertFalse(Prairie.HomeCards.showsLandscapeProgress(0.96))
+        end sub
+
+        @describe("favorites and hero")
+        @it("reads favourites, the hero eyebrow and the featured section")
+        sub _()
+            m.assertTrue(Prairie.HomeCards.isFavorite({ user_state: { is_favorite: true } }))
+            m.assertFalse(Prairie.HomeCards.isFavorite({ user_state: "x" }))
+            m.assertFalse(Prairie.HomeCards.isFavorite({}))
+            m.assertEqual(Prairie.HomeCards.heroEyebrow(0, 1), "Featured")
+            m.assertEqual(Prairie.HomeCards.heroEyebrow(1, 5), "Featured · 2 of 5")
+            sections = [{ featured: false, items: [{}] }, { featured: true, items: [] }, { featured: true, items: [{ title: "A" }] }]
+            m.assertEqual(Prairie.HomeCards.featuredSection(sections).items[0].title, "A")
+            m.assertInvalid(Prairie.HomeCards.featuredSection([]))
+            m.assertInvalid(Prairie.HomeCards.featuredSection(invalid))
+        end sub
+
+    end class
+end namespace

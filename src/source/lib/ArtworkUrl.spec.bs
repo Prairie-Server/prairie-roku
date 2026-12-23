@@ -29,6 +29,17 @@ namespace tests
             m.assertEqual(Prairie.Artwork.preferred("   "), "")
         end sub
 
+        @describe("resolve")
+        @it("joins server-relative artwork paths to the server base")
+        sub _()
+            m.assertEqual(Prairie.Artwork.resolve("https://p.example/", "/api/v2/images/1/poster/original.webp"), "https://p.example/api/v2/images/1/poster/original.webp")
+            m.assertEqual(Prairie.Artwork.resolve("https://p.example", "api/v2/x.jpg"), "https://p.example/api/v2/x.jpg")
+            m.assertEqual(Prairie.Artwork.resolve("https://p.example", "https://cdn.example/x.jpg"), "https://cdn.example/x.jpg")
+            m.assertEqual(Prairie.Artwork.resolve("https://p.example", "pkg:/images/x.png"), "pkg:/images/x.png")
+            m.assertEqual(Prairie.Artwork.resolve("", "/api/v2/x.jpg"), "/api/v2/x.jpg")
+            m.assertEqual(Prairie.Artwork.resolve("https://p.example", "  "), "")
+        end sub
+
         @describe("pngSibling")
         @it("rewrites WebP and AVIF to PNG and preserves query")
         sub _()

@@ -1,0 +1,363 @@
+import "pkg:/source/lib/ApiClient.bs"
+import "pkg:/source/lib/Catalog.bs"
+import "pkg:/source/lib/WatchedState.bs"
+
+' Item detail wording, as on Tizen/webOS (lib/detail_metadata.dart and
+' screens/item_detail_screen.dart). detail is the /api/v2 item detail.
+namespace Prairie.DetailFacts
+
+    function isSeries(itemType as dynamic) as boolean
+        if itemType = invalid
+            return false
+        end if
+        lower = LCase(itemType as string)
+        return lower = "series" or lower = "show" or lower = "tv"
+    end function
+
+    ' "Movie", "TV Show", "Episode", "Season", else the type capitalised.
+    function typeLabel(itemType as dynamic) as string
+        if itemType = invalid or (itemType as string).len() = 0
+            return "Title"
+        end if
+        raw = itemType as string
+        lower = LCase(raw)
+        if lower = "movie"
+            return "Movie"
+        else if isSeries(raw)
+            return "TV Show"
+        else if lower = "episode"
+            return "Episode"
+        else if lower = "season"
+            return "Season"
+        end if
+        return UCase(raw.left(1)) + raw.mid(1)
+    end function
+
+    function stringList(value as dynamic) as object
+        out = []
+        if type(value) <> "roArray"
+            return out
+        end if
+        for each entry in value
+            if entry <> invalid
+                text = ""
+                if type(entry) = "roAssociativeArray"
+                    if entry.name <> invalid
+                        text = (entry.name as string).trim()
+                    end if
+                else
+                    text = (entry.toStr()).trim()
+                end if
+                if text.len() > 0
+                    out.push(text)
+                end if
+            end if
+        end for
+        return out
+    end function
+
+    ' The amber line over the title: "Movie · Drama · Thriller", or for an
+    ' episode its series and number: "Percy Jackson · S1 · E3".
+    function sourcesLine(detail as object) as string
+        if typeLabel(detail.type) = "Episode" and detail.series_title <> invalid and (detail.series_title as string).trim().len() > 0
+            place = [(detail.series_title as string).trim()]
+            if detail.season_number <> invalid
+                place.push("S" + Int(detail.season_number).toStr())
+            end if
+            if detail.episode_number <> invalid
+                place.push("E" + Int(detail.episode_number).toStr())
+            end if
+            return place.join(" · ")
+        end if
+        parts = [typeLabel(detail.type)]
+        genres = stringList(detail.genres)
+        for i = 0 to genres.count() - 1
+            if i < 2
+                parts.push(genres[i])
+            end if
+        end for
+        return parts.join(" · ")
+    end function
+
+    function oneDecimal(value as dynamic) as string
+        tenths = Int(value * 10 + 0.5)
+        return (tenths \ 10).toStr() + "." + (tenths mod 10).toStr()
+    end function
+
+    ' 8K / 4K / HD / SD from a version's resolution, or "".
+    function resolutionLabel(raw as dynamic) as string
+        if raw = invalid
+            return ""
+        end if
+        lower = LCase(raw.toStr())
+        if lower.instr("4320") >= 0 or lower.instr("8k") >= 0
+            return "8K"
+        else if lower.instr("2160") >= 0 or lower.instr("4k") >= 0
+            return "4K"
+        else if lower.instr("1080") >= 0 or lower.instr("720") >= 0
+            return "HD"
+        else if lower.instr("480") >= 0
+            return "SD"
+        end if
+        return ""
+    end function
+
+    ' The version that would play: the last-played file, else the first.
+    function preferredVersion(detail as object) as dynamic
+        versions = detail.versions
+        if type(versions) <> "roArray" or versions.count() = 0
+            return invalid
+        end if
+        lastId = invalid
+        if type(detail.user_data) = "roAssociativeArray"
+            lastId = detail.user_data.last_file_id
+        end if
+        if lastId <> invalid
+            for each version in versions
+                if type(version) = "roAssociativeArray" and version.file_id = lastId
+                    return version
+                end if
+            end for
+        end if
+        return versions[0]
+    end function
+
+    ' Movie: "2024 · 1h 52m · 7.8 · 4K · HDR". Series: "2019 · 3 Seasons ·
+    ' 24 Episodes · 8.6". seasonCount is the loaded season list's size.
+    function factsLine(detail as object, seasonCount as integer) as string
+        tokens = []
+        if Prairie.Catalog.isNumber(detail.year) and detail.year > 0
+            tokens.push(Int(detail.year).toStr())
+        end if
+        if isSeries(detail.type)
+            seasons = seasonCount
+            if seasons <= 0 and Prairie.Catalog.isNumber(detail.season_count)
+                seasons = Int(detail.season_count)
+            end if
+            if seasons > 0
+                tokens.push(plural(seasons, "Season"))
+            end if
+            if Prairie.Catalog.isNumber(detail.episode_count) and detail.episode_count > 0
+                tokens.push(plural(Int(detail.episode_count), "Episode"))
+            end if
+            if Prairie.Catalog.isNumber(detail.rating_imdb)
+                tokens.push(oneDecimal(detail.rating_imdb))
+            end if
+            return tokens.join(" · ")
+        end if
+        runtime = Prairie.Catalog.formatRuntime(detail.runtime)
+        if runtime.len() > 0
+            tokens.push(runtime)
+        end if
+        if Prairie.Catalog.isNumber(detail.rating_imdb)
+            tokens.push(oneDecimal(detail.rating_imdb))
+        end if
+        version = preferredVersion(detail)
+        if version <> invalid
+            resolution = resolutionLabel(version.resolution)
+            if resolution.len() > 0
+                tokens.push(resolution)
+            end if
+            if version.hdr = true
+                tokens.push("HDR")
+            end if
+        end if
+        return tokens.join(" · ")
+    end function
+
+    function plural(count as integer, noun as string) as string
+        if count = 1
+            return "1 " + noun
+        end if
+        return count.toStr() + " " + noun + "s"
+    end function
+
+    ' "Community 4.2/5 (17) · Critics 91% · Audience 85%", or "".
+    function ratingsLine(detail as object) as string
+        parts = []
+        community = detail.community_rating
+        if type(community) = "roAssociativeArray" and Prairie.Catalog.isNumber(community.average) and Prairie.Catalog.isNumber(community.count) and community.count > 0
+            parts.push("Community " + oneDecimal(community.average) + "/5 (" + Int(community.count).toStr() + ")")
+        end if
+        if Prairie.Catalog.isNumber(detail.rating_rt_critic)
+            parts.push("Critics " + Int(detail.rating_rt_critic).toStr() + "%")
+        end if
+        if Prairie.Catalog.isNumber(detail.rating_rt_audience)
+            parts.push("Audience " + Int(detail.rating_rt_audience).toStr() + "%")
+        end if
+        return parts.join(" · ")
+    end function
+
+    ' "Directed by A, B, C" (series: "Created by"): directors or creators,
+    ' without repeats, first three.
+    function crewLine(detail as object) as string
+        names = []
+        seen = {}
+        if type(detail.crew) = "roArray"
+            for each member in detail.crew
+                if type(member) = "roAssociativeArray" and member.name <> invalid and member.job <> invalid
+                    job = LCase(member.job as string)
+                    name = (member.name as string).trim()
+                    if (job.instr("director") >= 0 or job.instr("creator") >= 0) and name.len() > 0 and not seen.doesExist(name) and names.count() < 3
+                        seen[name] = true
+                        names.push(name)
+                    end if
+                end if
+            end for
+        end if
+        if names.count() = 0
+            return ""
+        end if
+        label = "Directed by "
+        if isSeries(detail.type)
+            label = "Created by "
+        end if
+        return label + names.join(", ")
+    end function
+
+    ' "Starring X, Y, Z": the first three cast members.
+    function starringLine(detail as object) as string
+        names = []
+        if type(detail.cast) = "roArray"
+            for each member in detail.cast
+                if names.count() < 3 and type(member) = "roAssociativeArray" and member.name <> invalid and (member.name as string).len() > 0
+                    names.push(member.name as string)
+                end if
+            end for
+        end if
+        if names.count() = 0
+            return ""
+        end if
+        return "Starring " + names.join(", ")
+    end function
+
+    ' The episode Play starts for a series: the first in progress, else the
+    ' first unplayed, else the first. invalid when there are none.
+    function nextUpEpisode(episodes as dynamic) as dynamic
+        if type(episodes) <> "roArray" or episodes.count() = 0
+            return invalid
+        end if
+        for each episode in episodes
+            if isInProgress(episode)
+                return episode
+            end if
+        end for
+        for each episode in episodes
+            if not Prairie.WatchedState.isWatched(episode)
+                return episode
+            end if
+        end for
+        return episodes[0]
+    end function
+
+    ' Saved position and runtime, from user_data or the item itself.
+    function progressFields(item as object) as object
+        source = item
+        if type(item.user_data) = "roAssociativeArray"
+            source = item.user_data
+        end if
+        return { position: source.position_seconds, duration: source.duration_seconds, inProgress: source.is_in_progress }
+    end function
+
+    ' The resume point in seconds: a saved position short of 95% of the
+    ' runtime; -1 when there is none (resumePositionSeconds).
+    function resumeSeconds(item as dynamic) as float
+        if type(item) <> "roAssociativeArray"
+            return -1
+        end if
+        fields = progressFields(item)
+        position = fields.position
+        duration = fields.duration
+        if not Prairie.Catalog.isNumber(position) or position <= 0
+            return -1
+        end if
+        if Prairie.Catalog.isNumber(duration) and duration > 0 and position / duration >= 0.95
+            return -1
+        end if
+        return position
+    end function
+
+    ' Resumable: the server says in progress, or past 30 s and short of 95%.
+    function isInProgress(item as dynamic) as boolean
+        if type(item) <> "roAssociativeArray"
+            return false
+        end if
+        if progressFields(item).inProgress = true
+            return true
+        end if
+        return resumeSeconds(item) > 30
+    end function
+
+    ' "Resume 12:34" / "Resume 1:02:03".
+    function resumeLabel(seconds as float) as string
+        total = Int(seconds)
+        hours = total \ 3600
+        minutes = (total mod 3600) \ 60
+        rest = total mod 60
+        if hours > 0
+            return "Resume " + hours.toStr() + ":" + Prairie.Catalog.twoDigits(minutes) + ":" + Prairie.Catalog.twoDigits(rest)
+        end if
+        return "Resume " + minutes.toStr() + ":" + Prairie.Catalog.twoDigits(rest)
+    end function
+
+    ' Movie Play label: "Resume 12:34" when it can resume, else "Play".
+    function moviePlayLabel(detail as dynamic) as string
+        if isInProgress(detail)
+            seconds = resumeSeconds(detail)
+            if seconds > 0
+                return resumeLabel(seconds)
+            end if
+        end if
+        return "Play"
+    end function
+
+    ' Series Play label for its next-up episode: "Resume S2 · E5" when that
+    ' episode can resume, else "Play S2 · E5"; "Play" with no episode code.
+    function playLabel(episode as dynamic) as string
+        if type(episode) <> "roAssociativeArray"
+            return "Play"
+        end if
+        verb = "Play"
+        if isInProgress(episode)
+            verb = "Resume"
+        end if
+        if not Prairie.Catalog.isNumber(episode.season_number) or not Prairie.Catalog.isNumber(episode.episode_number)
+            return verb
+        end if
+        return verb + " S" + Int(episode.season_number).toStr() + " · E" + Int(episode.episode_number).toStr()
+    end function
+
+    ' Details table rows [{ label, value }]: Genres, Studios, Networks,
+    ' Released / First Aired, Status.
+    function detailsRows(detail as object) as object
+        rows = []
+        genres = stringList(detail.genres)
+        if genres.count() > 0
+            rows.push({ label: "Genres", value: genres.join(", ") })
+        end if
+        studios = stringList(detail.studios)
+        if studios.count() > 0
+            rows.push({ label: "Studios", value: studios.join(", ") })
+        end if
+        networks = stringList(detail.networks)
+        if networks.count() > 0
+            rows.push({ label: "Networks", value: networks.join(", ") })
+        end if
+        if isSeries(detail.type)
+            aired = Prairie.Catalog.formatAirDate(detail.first_air_date)
+            if aired.len() > 0
+                rows.push({ label: "First Aired", value: aired })
+            end if
+        else
+            released = Prairie.Catalog.formatAirDate(detail.release_date)
+            if released.len() > 0
+                rows.push({ label: "Released", value: released })
+            end if
+        end if
+        if detail.show_status <> invalid and (detail.show_status as string).len() > 0
+            rows.push({ label: "Status", value: detail.show_status as string })
+        end if
+        return rows
+    end function
+
+end namespace

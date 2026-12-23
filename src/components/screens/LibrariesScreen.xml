@@ -1,58 +1,54 @@
 <?xml version="1.0" encoding="utf-8" ?>
+<!--
+  A library-type tab (Movies, Series, Music, Audiobooks), as on Tizen/webOS
+  (screens/libraries_screen.dart) at 1.5x: the top bar with that tab active,
+  then a grid of library tiles (5 across, 350 x 210, 24 px gaps, 36 px
+  padding). Movies and Series (and the all-libraries list) end with a
+  Collections tile. tabId filters the libraries ("" lists them all); without
+  navEntries the page has an app bar (Back and the title) instead.
+-->
 <component name="LibrariesScreen" extends="Group">
     <interface>
         <field id="libraries" type="array" />
+        <field id="tabId" type="string" value="" />
+        <field id="navEntries" type="array" />
+        <field id="navSelectedId" type="string" value="" />
+        <field id="profileName" type="string" value="" />
         <field id="errorText" type="string" value="" />
         <field id="busy" type="bool" value="false" />
         <field id="selectedLibrary" type="assocarray" />
         <field id="openCollections" type="boolean" value="false" alwaysNotify="true" />
+        <field id="navRequested" type="string" value="" alwaysNotify="true" />
         <field id="backRequested" type="boolean" value="false" alwaysNotify="true" />
         <function name="focusDefault" />
     </interface>
     <script type="text/brightscript" uri="LibrariesScreen.bs" />
+    <script type="text/brightscript" uri="pkg:/components/Fonts.bs" />
+    <script type="text/brightscript" uri="pkg:/components/screens/PageChrome.bs" />
     <children>
-        <Rectangle id="backdrop" width="1920" height="1080" color="0x141820FF" />
-        <Label
-            id="eyebrow"
-            text="LIBRARIES"
-            translation="[80, 60]"
-            color="0xE0A84AFF"
-            font="font:SmallBoldSystemFont"
-        />
-        <Label
-            id="title"
-            text="Browse by library"
-            translation="[80, 110]"
-            width="1200"
-            color="0xF3EFE6FF"
-            font="font:LargeBoldSystemFont"
-        />
-        <Label
-            id="errorLabel"
-            text=""
-            translation="[80, 200]"
-            width="1400"
-            color="0xE07070FF"
-            font="font:SmallSystemFont"
-        />
+        <Poster id="backdrop" uri="pkg:/images/ui/page-bg.png" width="1920" height="1080" />
+
+        <PrairieButton id="backButton" compact="true" icon="arrow-left" text="Back" visible="false" />
+        <Label id="pageTitle" text="Libraries" color="0xF3EFE6FF" visible="false" />
+
+        <Label id="errorLabel" text="" translation="[36, 144]" width="1848" color="0xE07070FF" />
+        <Label id="statusLabel" text="" translation="[0, 520]" width="1920" horizAlign="center" color="0x9AA3B2FF" />
+
         <RowList
             id="libraryList"
-            translation="[40, 260]"
-            itemSize="[1840, 320]"
-            rowItemSize="[[280, 280]]"
-            numRows="2"
-            itemSpacing="[24, 24]"
+            translation="[25, 144]"
+            itemComponentName="LibraryTile"
+            itemSize="[1871, 234]"
+            rowItemSize="[[350, 210]]"
+            numRows="4"
+            itemSpacing="[0, 24]"
             rowItemSpacing="[[24, 0]]"
             showRowLabel="[false]"
-            drawFocusFeedback="true"
+            drawFocusFeedback="false"
+            vertFocusAnimationStyle="fixedFocus"
+            rowFocusAnimationStyle="floatingFocus"
         />
-        <Label
-            id="hint"
-            text="OK opens a library · ★ Options: Collections · Back returns home"
-            translation="[80, 1000]"
-            width="1600"
-            color="0x9AA3B2FF"
-            font="font:SmallSystemFont"
-        />
+
+        <TopNav id="topNav" visible="false" />
     </children>
 </component>
