@@ -1,0 +1,186 @@
+namespace tests
+    ' A stand-in for roDeviceInfo. video and audio list the accepted questions as
+    ' "codec|profile|level|container" and "codec|channels|container".
+    function fakeRoku(answers as object) as object
+        device = {
+            mode: "1080p",
+            output: "Stereo",
+            display: {},
+            video: [],
+            audio: [],
+            GetVideoMode: function() as dynamic
+                return m.mode
+            end function,
+            GetAudioOutputChannel: function() as dynamic
+                return m.output
+            end function,
+            GetDisplayProperties: function() as dynamic
+                return m.display
+            end function,
+            CanDecodeVideo: function(q as object) as object
+                asked = tests.askedFor([q.codec, q.profile, q.level, q.container])
+                return { result: tests.listed(m.video, asked) }
+            end function,
+            CanDecodeAudio: function(q as object) as object
+                asked = tests.askedFor([q.codec, q.chcnt.toStr(), q.container])
+                return { result: tests.listed(m.audio, asked) }
+            end function
+        }
+        device.append(answers)
+        return device
+    end function
+
+    function askedFor(parts as object) as string
+        words = []
+        for each part in parts
+            if part = invalid then words.push("") else words.push(part)
+        end for
+        return words.join("|")
+    end function
+
+    function listed(accepted as object, asked as string) as boolean
+        for each entry in accepted
+            if entry = asked then return true
+        end for
+        return false
+    end function
+
+    function uhdHdrRoku() as object
+        return fakeRoku({
+            mode: "2160p60",
+            output: "5.1 surround",
+            display: { Hdr10: true, Hdr10Plus: true, HLG: true, DolbyVision: true },
+            video: ["hevc|main|5.1|", "hevc|main 10|5.1|", "vp9|||mkv", "vp9|profile 0|5.1|", "vp9|profile 2|5.0|"],
+            audio: ["aac|6|", "aac|2|", "ac3|2|", "eac3|8|", "mp3|2|", "flac|6|mkv", "dts|6|mkv"]
+        })
+    end function
+
+    @suite("Prairie.DeviceCaps")
+    class DeviceCapsSuite extends rooibos.BaseTestSuite
+
+        @describe("detect")
+        @it("claims 4K and HDR on a Roku and display that have them")
+        sub _()
+            caps = Prairie.DeviceCaps.detect(tests.uhdHdrRoku())
+            m.assertEqual(caps.max_resolution, "2160p")
+            m.assertTrue(caps.hdr)
+            m.assertTrue(caps.hdr_details.hdr10)
+            m.assertTrue(caps.hdr_details.hdr10_plus)
+            m.assertTrue(caps.hdr_details.hlg)
+            m.assertEqual(caps.hdr_details.dolby_vision_profiles, [])
+            m.assertEqual(caps.codecs_video, ["h264", "hevc", "vp9"])
+            m.assertEqual(caps.hls_codecs_video, ["h264", "hevc"])
+            m.assertEqual(caps.video_decode.Count(), 5)
+            m.assertEqual(caps.video_decode[2].codec, "hevc")
+            m.assertEqual(caps.video_decode[2].bit_depths, [10])
+            m.assertEqual(caps.video_decode[2].max_width, 4096)
+            m.assertEqual(caps.video_decode[2].max_height, 2176)
+        end sub
+
+        @it("claims no 4K on a 1080p display")
+        sub _()
+            device = tests.uhdHdrRoku()
+            device.mode = "1080p"
+            device.video = ["hevc|main 10|5.1|", "hevc|main 10|4.1|", "h264||5.1|"]
+            caps = Prairie.DeviceCaps.detect(device)
+            m.assertEqual(caps.max_resolution, "1080p")
+            for each entry in caps.video_decode
+                m.assertEqual(entry.max_height, 1088)
+            end for
+            m.assertTrue(caps.hdr)
+        end sub
+
+        @it("claims no HDR on an SDR display")
+        sub _()
+            device = tests.uhdHdrRoku()
+            device.display = { Hdr10: false, Hdr10Plus: false, HLG: false }
+            caps = Prairie.DeviceCaps.detect(device)
+            m.assertFalse(caps.hdr)
+            m.assertFalse(caps.hdr_details.hdr10)
+            m.assertEqual(caps.max_resolution, "2160p")
+        end sub
+
+        @it("claims no HDR without a 10-bit decoder")
+        sub _()
+            device = tests.uhdHdrRoku()
+            device.video = ["hevc|main||"]
+            caps = Prairie.DeviceCaps.detect(device)
+            m.assertFalse(caps.hdr)
+            m.assertEqual(caps.codecs_video, ["h264", "hevc"])
+            m.assertEqual(caps.max_resolution, "1080p")
+        end sub
+
+        @it("claims only the baseline when the device answers nothing")
+        sub _()
+            device = tests.fakeRoku({ mode: invalid, output: invalid, display: invalid })
+            device.CanDecodeVideo = function(_q as object) as dynamic
+                return invalid
+            end function
+            device.CanDecodeAudio = function(_q as object) as dynamic
+                return {}
+            end function
+            caps = Prairie.DeviceCaps.detect(device)
+            m.assertEqual(caps.codecs_video, ["h264"])
+            m.assertEqual(caps.video_decode[0].bit_depths, [8])
+            m.assertEqual(caps.video_decode[0].max_height, 1088)
+            m.assertEqual(caps.codecs_audio, ["aac"])
+            m.assertEqual(caps.audio_channels, { aac: 2 })
+            m.assertEqual(caps.max_resolution, "1080p")
+            m.assertFalse(caps.hdr)
+        end sub
+
+        @it("claims 4K H.264 only when the decoder takes it")
+        sub _()
+            m.assertEqual(Prairie.DeviceCaps.detect(tests.fakeRoku({ mode: "2160p60" })).max_resolution, "1080p")
+            device = tests.fakeRoku({ mode: "2160p60", video: ["h264||5.1|"] })
+            m.assertEqual(Prairie.DeviceCaps.detect(device).max_resolution, "2160p")
+        end sub
+
+        @it("keeps VP9 out when it does not play from MKV")
+        sub _()
+            device = tests.fakeRoku({ video: ["vp9|profile 0|4.1|"] })
+            m.assertEqual(Prairie.DeviceCaps.detect(device).codecs_video, ["h264"])
+        end sub
+
+        @describe("audio")
+        @it("asks for each codec's channels and keeps file-only codecs out of HLS")
+        sub _()
+            caps = Prairie.DeviceCaps.detect(tests.uhdHdrRoku())
+            m.assertEqual(caps.audio_channels, { aac: 6, ac3: 6, eac3: 8, mp3: 2, flac: 6, dts: 6 })
+            m.assertEqual(caps.codecs_audio, ["aac", "ac3", "eac3", "mp3", "flac", "dts"])
+            m.assertEqual(caps.hls_codecs_audio, ["aac", "ac3", "eac3", "mp3"])
+            m.assertEqual(Prairie.DeviceCaps.highestChannels(caps.hls_audio_channels), 8)
+        end sub
+
+        @it("does not claim surround AC-3 on a stereo output")
+        sub _()
+            device = tests.uhdHdrRoku()
+            device.output = "Stereo"
+            m.assertEqual(Prairie.DeviceCaps.detect(device).audio_channels.ac3, 2)
+        end sub
+
+        @describe("helpers")
+        @it("reads the display mode")
+        sub _()
+            m.assertTrue(Prairie.DeviceCaps.isUhdMode("2160p"))
+            m.assertTrue(Prairie.DeviceCaps.isUhdMode("2160p24b10"))
+            m.assertTrue(Prairie.DeviceCaps.isUhdMode("4320p60"))
+            for each mode in ["1080p", "1080i50", "720p", "480i", "", invalid]
+                m.assertFalse(Prairie.DeviceCaps.isUhdMode(mode))
+            end for
+        end sub
+
+        @it("gives Live TV the HLS codecs")
+        sub _()
+            live = Prairie.DeviceCaps.forLiveTv(Prairie.DeviceCaps.detect(tests.uhdHdrRoku()))
+            m.assertEqual(live.codecs_video, ["h264", "hevc"])
+            m.assertEqual(live.codecs_audio, ["aac", "ac3", "eac3", "mp3"])
+            m.assertEqual(live.max_resolution, "2160p")
+        end sub
+
+        @it("reads the device it runs on")
+        sub _()
+            m.assertEqual(Prairie.DeviceCaps.current().codecs_video[0], "h264")
+        end sub
+    end class
+end namespace

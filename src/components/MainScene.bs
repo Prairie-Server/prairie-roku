@@ -12,6 +12,7 @@ import "pkg:/source/lib/Catalog.bs"
 import "pkg:/source/lib/Collections.bs"
 import "pkg:/source/lib/Watch.bs"
 import "pkg:/source/lib/Playback.bs"
+import "pkg:/source/lib/DeviceCaps.bs"
 import "pkg:/source/lib/QualityLadder.bs"
 import "pkg:/source/lib/Trickplay.bs"
 import "pkg:/source/lib/Captions.bs"
@@ -125,7 +126,6 @@ sub init()
     m.quickConnectRenewed = false
     m.quickConnectServerUrl = ""
     m.quickConnectInterval = 3
-    m.playbackRoute = "v2"
     m.profileLaunch = Prairie.ProfileLaunch.load(m.store)
     m.resume = invalid
     m.rememberOfferDialog = invalid
@@ -1398,7 +1398,7 @@ function activeWatchVersion() as dynamic
     fileId = m.playLaunch.fileId
     if fileId <> invalid
         for each version in versions
-            if version.file_id = fileId
+            if Prairie.Playback.fileIdText(version.file_id) = Prairie.Playback.fileIdText(fileId)
                 return version
             end if
         end for
@@ -1666,7 +1666,6 @@ sub sendPlaybackStart()
         audioTrackIndex: launchAudioIndex(),
         installationId: m.playbackInstallationId
     })
-    m.playbackStartBody = body
     requestBody = ParseJson(body)
     if requestBody <> invalid and requestBody.playback_attempt_id <> invalid
         m.playbackAttemptId = requestBody.playback_attempt_id as string
@@ -1674,7 +1673,6 @@ sub sendPlaybackStart()
     else
         m.playbackAttemptId = invalid
     end if
-    m.playbackRoute = "v2"
     m.httpTask.request = Prairie.Api.buildRequest(Prairie.Playback.streamStartOptions(m.session), Prairie.Playback.startPath(), "POST", body)
     m.httpTask.control = "RUN"
 end sub
@@ -1712,87 +1710,6 @@ function rememberedAudioIndex() as dynamic
     return Prairie.TrackMemory.resolveAudioIndex(Prairie.TrackMemory.recall(m.store, seriesId), version.audio_tracks)
 end function
 
-sub startPlaybackTranscode(seekSeconds as dynamic, qualityId = invalid as dynamic)
-    if m.session = invalid or m.playbackSession = invalid
-        return
-    end if
-    sid = m.playbackSession.session_id
-    if sid = invalid or (sid as string).len() = 0
-        return
-    end if
-    m.pending = "playbackTranscodeStart"
-    if m.screen <> invalid
-        m.screen.busy = true
-    end if
-
-    ladder = m.qualityLadder
-    if ladder = invalid
-        ladder = Prairie.QualityLadder.fallbackLadder()
-    end if
-    version = activeWatchVersion()
-    sourceResolution = ""
-    sourceBitrate = 0
-    if version <> invalid
-        if version.resolution <> invalid
-            sourceResolution = version.resolution as string
-        end if
-        if version.bitrate <> invalid
-            sourceBitrate = version.bitrate as integer
-        end if
-    end if
-    options = Prairie.QualityLadder.buildQualityOptions({
-        ladder: ladder,
-        playMethod: m.playbackSession.play_method,
-        sourceResolution: sourceResolution,
-        sourceBitrateKbps: sourceBitrate,
-        nativeHeight: Prairie.QualityLadder.sourceHeightForVersion(version, ladder)
-    })
-    settings = Prairie.PlaybackSettings.load(m.store)
-    chosen = qualityId
-    if chosen = invalid or (chosen as string).len() = 0
-        chosen = Prairie.QualityLadder.autoStartQualityId({
-            playMethod: m.playbackSession.play_method,
-            preferredQuality: settings.preferredQuality,
-            options: options
-        })
-    end if
-    m.activeQualityId = chosen as string
-    if m.screen <> invalid
-        m.screen.qualityOptions = options
-        m.screen.activeQualityId = m.activeQualityId
-    end if
-
-    deviceMax = Prairie.QualityLadder.deviceDisplayHeight()
-    ' Auto: also cap by source height so we don't upscale.
-    if LCase(m.activeQualityId) = "auto"
-        nativeH = Prairie.QualityLadder.sourceHeightForVersion(version, ladder)
-        if nativeH > 0 and (deviceMax <= 0 or nativeH < deviceMax)
-            deviceMax = nativeH
-        end if
-    end if
-    targets = Prairie.QualityLadder.resolveQualityTargets({
-        qualityId: m.activeQualityId,
-        options: options,
-        playMethod: m.playbackSession.play_method,
-        ladder: ladder,
-        deviceMaxHeight: deviceMax
-    })
-
-    bodyInput = {
-        sessionId: sid as string,
-        seekSeconds: seekSeconds,
-        playMethod: m.playbackSession.play_method
-    }
-    if targets <> invalid
-        bodyInput.targetResolution = targets.resolution
-        bodyInput.targetBitrateKbps = targets.bitrateKbps
-        bodyInput.copyVideo = targets.copyVideo
-    end if
-    body = Prairie.Playback.buildTranscodeStartBody(bodyInput)
-    m.httpTask.request = Prairie.Api.buildRequest(Prairie.Playback.streamStartOptions(m.session), Prairie.Playback.legacyTranscodeStartPath(), "POST", body)
-    m.httpTask.control = "RUN"
-end sub
-
 sub applyPlayerStream(playback as object)
     if m.screen = invalid or m.session = invalid or playback = invalid
         return
@@ -1807,19 +1724,18 @@ sub applyPlayerStream(playback as object)
     if playback.effective_height <> invalid
         m.screen.effectiveHeight = playback.effective_height as integer
     end if
-    if playback.is_protocol_v3 = true
-        ' The stream may start partway into the file: the plan says where.
-        m.screen.timeline = playback.timeline
-        m.screen.startPosition = playback.timeline.playerStart
-        m.screen.canReanchor = playback.supports_seek_reanchor
-        m.screen.mediaDuration = 0
-        if playback.duration_seconds <> invalid
-            m.screen.mediaDuration = playback.duration_seconds
-        end if
-        m.screen.textSubtitles = Prairie.Captions.tracksFrom(playback.subtitles, m.session.serverUrl, m.session.accessToken)
-        print "[playback] origin "; playback.timeline.origin; " start "; playback.timeline.playerStart; " length "; m.screen.mediaDuration; " reanchor "; m.screen.canReanchor
+    ' The stream may start partway into the file: the plan says where.
+    m.screen.timeline = playback.timeline
+    m.screen.startPosition = playback.timeline.playerStart
+    m.screen.canReanchor = playback.supports_seek_reanchor
+    m.screen.mediaDuration = 0
+    if playback.duration_seconds <> invalid
+        m.screen.mediaDuration = playback.duration_seconds
     end if
+    m.screen.textSubtitles = Prairie.Captions.tracksFrom(playback.subtitles, m.session.serverUrl, m.session.accessToken)
+    print "[playback] origin "; playback.timeline.origin; " start "; playback.timeline.playerStart; " length "; m.screen.mediaDuration; " reanchor "; m.screen.canReanchor
     m.screen.streamUrl = streamUrl
+    m.playingQualityId = m.activeQualityId
     m.screen.activeQualityId = m.activeQualityId
     refreshPlayerQualityOptions()
     paintPlayerStats()
@@ -2506,7 +2422,7 @@ sub onLiveChannelChosen()
     m.pending = "liveSession"
     m.screen.busy = true
     path = Prairie.LiveTv.channelSessionPath(channel.id as string)
-    body = Prairie.LiveTv.buildSessionStartBody(Prairie.Playback.defaultCapabilities())
+    body = Prairie.LiveTv.buildSessionStartBody(Prairie.DeviceCaps.forLiveTv(Prairie.DeviceCaps.current()))
     m.httpTask.request = Prairie.Api.buildRequest(Prairie.Api.sessionOptions(m.session), path, "POST", body)
     m.httpTask.control = "RUN"
 end sub
@@ -2790,9 +2706,14 @@ sub onPlayerSeekRequested()
     if m.session = invalid or m.playbackSession = invalid or m.screen = invalid
         return
     end if
+    sid = m.playbackSession.session_id
+    if sid = invalid or (sid as string).len() = 0
+        m.screen.seekFailed = "Could not skip there"
+        return
+    end if
     m.pending = "seekReplan"
     body = Prairie.Playback.buildSeekReplanBody(m.playbackSession, m.screen.seekRequested)
-    m.httpTask.request = Prairie.Api.buildRequest(Prairie.Playback.streamStartOptions(m.session), Prairie.Playback.replanPath(m.playbackSession.session_id as string), "POST", body)
+    m.httpTask.request = Prairie.Api.buildRequest(Prairie.Playback.streamStartOptions(m.session), Prairie.Playback.replanPath(sid as string), "POST", body)
     m.httpTask.control = "RUN"
 end sub
 
@@ -2832,26 +2753,21 @@ sub selectAudioTrack(index as integer)
     if index < 0 or index >= version.audio_tracks.count()
         return
     end if
-    nextIndex = index
-    m.audioTrackIndex = nextIndex
-    sid = m.playbackSession.session_id as string
-    if m.playbackSession.is_protocol_v3 = true
-        ' v2 has no audio PATCH: switch tracks with a track_change replan.
-        m.pending = "audioReplan"
-        quality = "auto"
-        if m.activeQualityId <> invalid and (m.activeQualityId as string).len() > 0
-            quality = m.activeQualityId as string
-        end if
-        m.pendingQualityPreference = quality
-        body = Prairie.Playback.buildAudioReplanBody(m.playbackSession, nextIndex, quality, m.screen.positionSeconds)
-        m.httpTask.request = Prairie.Api.buildRequest(Prairie.Playback.streamStartOptions(m.session), Prairie.Playback.replanPath(sid), "POST", body)
-        m.httpTask.control = "RUN"
+    sid = m.playbackSession.session_id
+    if sid = invalid or (sid as string).len() = 0
+        m.screen.errorText = "Could not switch audio"
         return
     end if
-    ' Legacy session from the /api/v1/playback/start fallback.
-    m.pending = "audioSwitch"
-    body = Prairie.Playback.buildAudioBody(nextIndex, m.screen.positionSeconds)
-    m.httpTask.request = Prairie.Api.buildRequest(Prairie.Api.sessionOptions(m.session), Prairie.Playback.legacyAudioPath(sid), "PATCH", body)
+    m.audioTrackIndex = index
+    ' v2 switches tracks with a track_change replan.
+    m.pending = "audioReplan"
+    quality = "auto"
+    if m.activeQualityId <> invalid and (m.activeQualityId as string).len() > 0
+        quality = m.activeQualityId as string
+    end if
+    m.pendingQualityPreference = quality
+    body = Prairie.Playback.buildAudioReplanBody(m.playbackSession, index, quality, m.screen.positionSeconds)
+    m.httpTask.request = Prairie.Api.buildRequest(Prairie.Playback.streamStartOptions(m.session), Prairie.Playback.replanPath(sid as string), "POST", body)
     m.httpTask.control = "RUN"
 end sub
 
@@ -2884,6 +2800,28 @@ sub onPlayerAutoQuality()
     applyPlayerQuality(m.screen.autoQualityRequested, false)
 end sub
 
+' The switch was refused and the old stream is still playing: show its quality
+' and audio track again.
+sub restorePlayingChoices()
+    if m.playingQualityId <> invalid
+        m.activeQualityId = m.playingQualityId
+    end if
+    if m.playbackSession <> invalid and m.playbackSession.audio_track_index <> invalid
+        m.audioTrackIndex = m.playbackSession.audio_track_index as integer
+    end if
+    refreshPlayerQualityOptions()
+    paintPlayerAudio()
+end sub
+
+' A replan came back without a stream: say why, or `fallback`.
+function replanFailureMessage(data as dynamic, fallback as string) as string
+    message = Prairie.Playback.terminalText(data, "message")
+    if message.len() > 0
+        return message
+    end if
+    return fallback
+end function
+
 sub applyPlayerQuality(requested as dynamic, persist as boolean)
     if m.session = invalid or m.playbackSession = invalid or m.screen = invalid
         return
@@ -2898,77 +2836,19 @@ sub applyPlayerQuality(requested as dynamic, persist as boolean)
         Prairie.PlaybackSettings.save(settings, m.store)
     end if
 
-    playMethod = ""
-    if m.playbackSession.play_method <> invalid
-        playMethod = LCase((m.playbackSession.play_method as string).trim())
+    sid = m.playbackSession.session_id
+    if sid = invalid or (sid as string).len() = 0
+        m.screen.errorText = "Could not change playback quality"
+        return
     end if
-    ladder = m.qualityLadder
-    if ladder = invalid
-        ladder = Prairie.QualityLadder.fallbackLadder()
-    end if
-    version = activeWatchVersion()
-    sourceResolution = ""
-    sourceBitrate = 0
-    if version <> invalid
-        if version.resolution <> invalid
-            sourceResolution = version.resolution as string
-        end if
-        if version.bitrate <> invalid
-            sourceBitrate = version.bitrate as integer
-        end if
-    end if
-    options = Prairie.QualityLadder.buildQualityOptions({
-        ladder: ladder,
-        playMethod: m.playbackSession.play_method,
-        sourceResolution: sourceResolution,
-        sourceBitrateKbps: sourceBitrate,
-        nativeHeight: Prairie.QualityLadder.sourceHeightForVersion(version, ladder)
-    })
-    deviceMax = Prairie.QualityLadder.deviceDisplayHeight()
-    if LCase(qualityId) = "auto"
-        nativeH = Prairie.QualityLadder.sourceHeightForVersion(version, ladder)
-        if nativeH > 0 and (deviceMax <= 0 or nativeH < deviceMax)
-            deviceMax = nativeH
-        end if
-    end if
-    targets = Prairie.QualityLadder.resolveQualityTargets({
-        qualityId: qualityId,
-        options: options,
-        playMethod: m.playbackSession.play_method,
-        ladder: ladder,
-        deviceMaxHeight: deviceMax
-    })
-
     m.activeQualityId = qualityId
-    m.screen.activeQualityId = qualityId
-    m.screen.qualityOptions = options
-    resumeAt = m.screen.positionSeconds
-
-    if m.playbackSession.is_protocol_v3 = true
-        m.pending = "playbackReplan"
-        m.screen.busy = true
-        replanQuality = qualityId
-        m.pendingQualityPreference = replanQuality
-        body = Prairie.Playback.buildReplanBody(m.playbackSession, replanQuality, resumeAt)
-        m.playbackRoute = "v2"
-        sid = m.playbackSession.session_id
-        if sid = invalid or (sid as string).len() = 0
-            return
-        end if
-        m.httpTask.request = Prairie.Api.buildRequest(Prairie.Playback.streamStartOptions(m.session), Prairie.Playback.replanPath(sid as string), "POST", body)
-        m.httpTask.control = "RUN"
-        return
-    end if
-
-    if targets = invalid and playMethod = "direct"
-        ' Revert to the original direct stream (no HLS).
-        m.screen.startPosition = resumeAt
-        applyPlayerStream(m.playbackSession)
-        return
-    end if
-
-    ' Remux/transcode (and original on those bases) restart HLS at current position.
-    startPlaybackTranscode(resumeAt, qualityId)
+    refreshPlayerQualityOptions()
+    m.pending = "playbackReplan"
+    m.screen.busy = true
+    m.pendingQualityPreference = qualityId
+    body = Prairie.Playback.buildReplanBody(m.playbackSession, qualityId, m.screen.positionSeconds)
+    m.httpTask.request = Prairie.Api.buildRequest(Prairie.Playback.streamStartOptions(m.session), Prairie.Playback.replanPath(sid as string), "POST", body)
+    m.httpTask.control = "RUN"
 end sub
 
 sub onProgressResponse()
@@ -3239,57 +3119,36 @@ sub onHttpResponse()
         if response.error <> invalid and response.error.status <> invalid
             status = response.error.status as integer
         end if
-        if pending = "playbackCapabilities"
-            ' Older servers lack capabilities; start without an id and let
-            ' the v1 fallback below take over if v2 start is missing too.
-            m.playbackInstallationId = ""
-            sendPlaybackStart()
-            return
+        playbackMessage = Prairie.Playback.requestFailureMessage(pending, status)
+        if pending = "playbackCapabilities" and m.screen <> invalid and m.screen.hasField("busy")
+            ' Kept up for the start that would have followed.
+            m.screen.busy = false
         end if
         if pending = "seekReplan"
+            if playbackMessage.len() = 0
+                playbackMessage = "Could not skip there"
+            end if
             if m.screen <> invalid and m.route = "player"
-                m.screen.seekFailed = "Could not skip there"
+                m.screen.seekFailed = playbackMessage
             end if
             return
         end if
-        if pending = "audioReplan"
-            if m.playbackSession <> invalid and m.playbackSession.audio_track_index <> invalid
-                m.audioTrackIndex = m.playbackSession.audio_track_index as integer
-            end if
-            if m.screen <> invalid
-                m.screen.errorText = "Could not switch audio"
-            end if
-            paintPlayerAudio()
-            return
+        if pending = "playbackReplan" or pending = "audioReplan"
+            restorePlayingChoices()
         end if
-        if (pending = "playbackStart" or pending = "playbackReplan") and m.playbackRoute = "v2" and (status = 404 or status = 405)
-            m.playbackRoute = "v1"
-            if m.screen <> invalid
-                m.screen.busy = true
+        if pending = "audioReplan" and playbackMessage.len() = 0
+            playbackMessage = "Could not switch audio"
+        end if
+        isPlaybackRequest = pending = "playbackCapabilities" or pending = "playbackStart" or pending = "playbackReplan" or pending = "audioReplan"
+        if isPlaybackRequest and playbackMessage.len() > 0
+            if m.screen <> invalid and m.screen.hasField("errorText")
+                m.screen.errorText = playbackMessage
             end if
-            if pending = "playbackStart"
-                body = m.playbackStartBody
-                requestBody = ParseJson(body)
-                if requestBody <> invalid and requestBody.playback_attempt_id <> invalid
-                    m.playbackAttemptId = requestBody.playback_attempt_id as string
-                end if
-                m.pending = "playbackStart"
-                m.httpTask.request = Prairie.Api.buildRequest(Prairie.Playback.streamStartOptions(m.session), "/api/v1/playback/start", "POST", body)
-            else
-                m.pending = "playbackReplan"
-                body = Prairie.Playback.buildReplanBody(m.playbackSession, m.pendingQualityPreference, m.screen.positionSeconds)
-                m.httpTask.request = Prairie.Api.buildRequest(Prairie.Playback.streamStartOptions(m.session), Prairie.Playback.legacyReplanPath(m.playbackSession.session_id), "POST", body)
-            end if
-            m.httpTask.control = "RUN"
             return
         end if
         message = "Request failed"
         if response.error <> invalid and response.error.message <> invalid
             message = response.error.message
-        end if
-        status = 0
-        if response.error <> invalid and response.error.status <> invalid
-            status = response.error.status as integer
         end if
         if pending = "setRating"
             if m.route = "detail" and m.screen <> invalid
@@ -3598,45 +3457,30 @@ sub onHttpResponse()
             else if response.data <> invalid
                 print "[playback] start without a plan: keys "; FormatJson(response.data.keys())
             end if
-            m.screen.errorText = Prairie.Playback.startFailureMessage(reason)
+            m.screen.errorText = Prairie.Playback.startFailureMessage(response.data, Prairie.Playback.forcedPlayMethodFromStore(m.store))
             return
         end if
         playback.installation_id = m.playbackInstallationId
         playback.progress_sequence = 0
         playback.quality_preference = m.pendingQualityPreference
-    if playback <> invalid and m.playbackAttemptId <> invalid
-        playback.playback_attempt_id = m.playbackAttemptId
-    end if
-    m.playbackSession = playback
-    if playback.audio_track_index <> invalid
-        m.audioTrackIndex = playback.audio_track_index as integer
-    end if
-    if playback.is_protocol_v3 = true
+        if m.playbackAttemptId <> invalid
+            playback.playback_attempt_id = m.playbackAttemptId
+        end if
+        m.playbackSession = playback
+        if playback.audio_track_index <> invalid
+            m.audioTrackIndex = playback.audio_track_index as integer
+        end if
         if playback.play_method = "direct"
             m.activeQualityId = "original"
         else
             m.activeQualityId = "auto"
         end if
         applyPlayerStream(playback)
-        return
-    end if
-    ' Legacy fallback for older Prairie servers.
-    if Prairie.Playback.needsHlsBootstrap(playback.play_method)
-            seekSeconds = 0
-            if m.playLaunch <> invalid and m.playLaunch.startPosition <> invalid
-                seekSeconds = m.playLaunch.startPosition
-            else if playback.position <> invalid
-                seekSeconds = playback.position
-            end if
-            startPlaybackTranscode(seekSeconds)
-            return
-        end if
-        m.activeQualityId = "original"
-        applyPlayerStream(playback)
     else if pending = "playbackReplan"
         replanned = Prairie.Playback.applyReplanResponse(m.playbackSession, response.data)
-        if replanned = invalid or replanned.stream_url = invalid
-            m.screen.errorText = "Could not change playback quality"
+        if replanned = invalid or replanned.stream_url = invalid or (replanned.stream_url as string).len() = 0
+            restorePlayingChoices()
+            m.screen.errorText = replanFailureMessage(response.data, "Could not change playback quality")
             return
         end if
         replanned.quality_preference = m.pendingQualityPreference
@@ -3646,7 +3490,7 @@ sub onHttpResponse()
     else if pending = "seekReplan"
         replanned = Prairie.Playback.applyReplanResponse(m.playbackSession, response.data)
         if replanned = invalid or replanned.stream_url = invalid or (replanned.stream_url as string).len() = 0
-            m.screen.seekFailed = "Could not skip there"
+            m.screen.seekFailed = replanFailureMessage(response.data, "Could not skip there")
             return
         end if
         m.playbackSession = replanned
@@ -3654,8 +3498,9 @@ sub onHttpResponse()
         reportPlayerProgress(true)
     else if pending = "audioReplan"
         replanned = Prairie.Playback.applyReplanResponse(m.playbackSession, response.data)
-        if replanned = invalid or replanned.stream_url = invalid
-            m.screen.errorText = "Could not switch audio"
+        if replanned = invalid or replanned.stream_url = invalid or (replanned.stream_url as string).len() = 0
+            restorePlayingChoices()
+            m.screen.errorText = replanFailureMessage(response.data, "Could not switch audio")
             return
         end if
         replanned.quality_preference = m.pendingQualityPreference
@@ -3666,43 +3511,6 @@ sub onHttpResponse()
         rememberPlayerAudio()
         m.screen.startPosition = m.screen.positionSeconds
         applyPlayerStream(replanned)
-        m.screen.errorText = "Audio track " + (m.audioTrackIndex + 1).toStr()
-    else if pending = "playbackTranscodeStart"
-        transcode = response.data
-        if transcode = invalid or transcode.manifest_url = invalid
-            m.screen.errorText = "Could not start HLS playback"
-            return
-        end if
-        m.playbackSession = Prairie.Playback.applyTranscodeResponse(m.playbackSession, transcode)
-        if transcode.player_start_seconds <> invalid
-            m.screen.startPosition = transcode.player_start_seconds
-        end if
-        applyPlayerStream(m.playbackSession)
-    else if pending = "audioSwitch"
-        updated = response.data
-        if updated = invalid or updated.stream_url = invalid
-            m.screen.errorText = "Could not switch audio"
-            return
-        end if
-        m.playbackSession.stream_url = updated.stream_url
-        m.playbackSession.play_method = updated.play_method
-        m.playbackSession.audio_track_index = updated.audio_track_index
-        if updated.audio_track_index <> invalid
-            m.audioTrackIndex = updated.audio_track_index as integer
-        end if
-        rememberPlayerAudio()
-        resumeAt = m.screen.positionSeconds
-        if updated.player_start_seconds <> invalid
-            resumeAt = updated.player_start_seconds
-        end if
-        m.screen.startPosition = resumeAt
-        if Prairie.Playback.needsHlsBootstrap(updated.play_method)
-            startPlaybackTranscode(resumeAt)
-            return
-        end if
-        m.screen.streamFormat = Prairie.Playback.detectStreamFormat(m.playbackSession)
-        m.screen.streamUrl = Prairie.Playback.resolveStreamUrl(m.session.serverUrl, m.playbackSession, m.session.accessToken)
-        paintPlayerAudio()
         m.screen.errorText = "Audio track " + (m.audioTrackIndex + 1).toStr()
     else if pending = "liveChannels"
         channels = Prairie.LiveTv.channelsFromResponse(response.data)

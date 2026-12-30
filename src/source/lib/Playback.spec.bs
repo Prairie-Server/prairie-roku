@@ -40,8 +40,6 @@ namespace tests
             m.assertEqual(Prairie.Playback.progressPath("ab/c"), "/api/v2/playback/ab%2Fc/progress")
             m.assertEqual(Prairie.Playback.sessionPath("s1"), "/api/v2/playback/s1")
             m.assertEqual(Prairie.Playback.replanPath("s/1"), "/api/v2/playback/s%2F1/replan")
-            m.assertEqual(Prairie.Playback.legacyTranscodeStartPath(), "/api/v1/playback/transcode/start")
-            m.assertEqual(Prairie.Playback.legacyReplanPath("s/1"), "/api/v1/playback/s%2F1/replan")
             body = ParseJson(Prairie.Playback.buildStartBody({
                 fileId: 9,
                 profileId: "p1",
@@ -89,72 +87,60 @@ namespace tests
             m.assertEqual(progress.sequence, 3)
             m.assertEqual(progress.position, 12.5)
             m.assertTrue(progress.is_paused)
-            remux = ParseJson(Prairie.Playback.buildTranscodeStartBody({
-                sessionId: "s1",
-                seekSeconds: 12,
-                playMethod: "remux"
-            }))
-            m.assertEqual(remux.target_codec_video, "copy")
-            m.assertEqual(remux.target_codec_audio, "copy")
-            m.assertEqual(remux.target_bitrate_kbps, 0)
-            full = ParseJson(Prairie.Playback.buildTranscodeStartBody({
-                sessionId: "s1",
-                seekSeconds: 0,
-                playMethod: "transcode"
-            }))
-            m.assertEqual(full.target_codec_video, "h264")
-            m.assertEqual(full.target_resolution, "1080p")
-            targeted = ParseJson(Prairie.Playback.buildTranscodeStartBody({
-                sessionId: "s1",
-                seekSeconds: 5,
-                playMethod: "transcode",
-                targetResolution: "720p",
-                targetBitrateKbps: 2000,
-                copyVideo: false
-            }))
-            m.assertEqual(targeted.target_resolution, "720p")
-            m.assertEqual(targeted.target_bitrate_kbps, 2000)
-            m.assertEqual(targeted.target_codec_audio, "aac")
-            copy = ParseJson(Prairie.Playback.buildTranscodeStartBody({
-                sessionId: "s1",
-                seekSeconds: 0,
-                playMethod: "remux",
-                copyVideo: true,
-                targetResolution: "",
-                targetBitrateKbps: 0
-            }))
-            m.assertEqual(copy.target_codec_video, "copy")
-            m.assertEqual(copy.target_codec_audio, "aac")
             m.assertEqual(Prairie.Playback.qualityLadderPath(), "/api/v2/playback/quality-ladder")
-            m.assertTrue(Prairie.Playback.needsHlsBootstrap("remux"))
-            m.assertTrue(Prairie.Playback.needsHlsBootstrap("transcode"))
-            m.assertFalse(Prairie.Playback.needsHlsBootstrap("direct"))
         end sub
 
-        @it("declares H.264 as 8-bit only so the server transcodes Hi10P")
+        @it("sends the server what the device answered, on start and on replan")
         sub _()
-            caps = ParseJson(Prairie.Playback.buildStartBody({ fileId: 9, profileId: "p1" })).client_capabilities
-            m.assertEqual(caps.video_decode.Count(), 1)
-            m.assertEqual(caps.video_decode[0].codec, "h264")
-            m.assertEqual(caps.video_decode[0].bit_depths, [8])
-            m.assertTrue(caps.video_decode[0].hardware)
-            hevcOnly = Prairie.Playback.buildClientCapabilities({
-                codecs_video: ["HEVC"],
-                codecs_audio: ["aac"],
-                containers: ["mp4"],
+            caps = Prairie.DeviceCaps.current()
+            start = ParseJson(Prairie.Playback.buildStartBody({ fileId: 9, profileId: "p1" }))
+            playback = {
+                playback_attempt_id: "a",
+                plan_id: "p",
+                plan_attempt_key: "k",
+                attempted_plan_keys: []
+            }
+            replan = ParseJson(Prairie.Playback.replanBody(playback, "quality_change", "auto", 0.0, {}))
+            for each body in [start, replan]
+                m.assertEqual(body.client_capabilities.codecs_video, caps.codecs_video)
+                m.assertEqual(body.client_capabilities.max_resolution, caps.max_resolution)
+                m.assertEqual(body.client_capabilities.video_decode, caps.video_decode)
+                m.assertEqual(body.client_playback_context.output.hdr_details, caps.hdr_details)
+            end for
+        end sub
+
+        @it("claims only what the device can do, everywhere it is claimed")
+        sub _()
+            caps = {
+                codecs_video: ["h264", "hevc", "vp9"],
+                hls_codecs_video: ["h264", "hevc"],
+                video_decode: [{ codec: "h264", bit_depths: [8] }],
+                codecs_audio: ["aac", "flac"],
+                hls_codecs_audio: ["aac"],
+                audio_channels: { aac: 2, flac: 6 },
+                hls_audio_channels: { aac: 2 },
+                containers: ["mkv"],
                 max_resolution: "1080p",
-                hdr: false
-            })
-            m.assertInvalid(hevcOnly.video_decode)
-            upper = Prairie.Playback.buildClientCapabilities({
-                codecs_video: ["H264"],
-                codecs_audio: ["aac"],
-                containers: ["mp4"],
-                max_resolution: "1080p",
-                hdr: false
-            })
-            m.assertEqual(upper.video_decode[0].codec, "h264")
-            m.assertFalse(Prairie.Playback.hasCodec(invalid, "h264"))
+                hdr: false,
+                hdr_details: { hdr10: false, hdr10_plus: false, hlg: false, dolby_vision_profiles: [] }
+            }
+            claimed = Prairie.Playback.buildClientCapabilities(caps)
+            m.assertFalse(claimed.hdr)
+            m.assertFalse(claimed.hdr_details.hdr10)
+            m.assertEqual(claimed.max_resolution, "1080p")
+            m.assertEqual(claimed.video_decode, caps.video_decode)
+            context = Prairie.Playback.buildClientPlaybackContext(caps)
+            m.assertFalse(context.output.hdr_details.hdr10)
+            original = context.deliveries.original_http
+            m.assertEqual(original.video_codecs, ["h264", "hevc", "vp9"])
+            m.assertEqual(original.audio_decode_codecs, ["aac", "flac"])
+            m.assertEqual(original.max_channels, 6)
+            m.assertEqual(original.max_channels_by_codec, { aac: 2, flac: 6 })
+            hls = context.deliveries.hls
+            m.assertEqual(hls.video_codecs, ["h264", "hevc"])
+            m.assertEqual(hls.audio_decode_codecs, ["aac"])
+            m.assertEqual(hls.max_channels, 2)
+            m.assertEqual(hls.max_channels_by_codec, { aac: 2 })
         end sub
 
         @describe("stream helpers")
@@ -184,9 +170,8 @@ namespace tests
             m.assertEqual(Prairie.Playback.startFailureReason({ status: "rejected", playback_plan: {} }), "rejected")
             m.assertEqual(Prairie.Playback.startFailureReason({ playback_plan: { reason: { code: 1 } } }), "")
             m.assertEqual(Prairie.Playback.startFailureReason(invalid), "")
-            m.assertTrue(Prairie.Playback.startFailureMessage("adaptation_unavailable").instr("Force direct play") > 0)
-            m.assertEqual(Prairie.Playback.startFailureMessage("x"), "Playback failed to start: x")
-            m.assertEqual(Prairie.Playback.startFailureMessage(""), "Playback failed to start")
+            m.assertEqual(Prairie.Playback.startFailureMessage({ status: "x" }, invalid), "Playback failed to start: x")
+            m.assertEqual(Prairie.Playback.startFailureMessage(invalid, invalid), "Playback failed to start")
             m.assertEqual(Prairie.Playback.resumeSeconds({
                 user_data: { position_seconds: 100, duration_seconds: 1000 }
             }), 100)
@@ -199,60 +184,48 @@ namespace tests
             }, "tok")
             m.assertTrue(url.instr("https://prairie.example.com/stream") = 0)
             m.assertTrue(url.instr("token=tok") >= 0)
-            manifestUrl = Prairie.Playback.resolveStreamUrl("https://prairie.example.com", {
-                stream_url: "/placeholder",
-                manifest_url: "/hls/master.m3u8"
-            }, "tok")
-            m.assertTrue(manifestUrl.instr("master.m3u8") >= 0)
-            audio = ParseJson(Prairie.Playback.buildAudioBody(2, 15.0))
-            m.assertEqual(audio.audio_track_index, 2)
-            m.assertEqual(Prairie.Playback.legacyAudioPath("s/1"), "/api/v1/playback/s%2F1/audio")
-            applied = Prairie.Playback.applyTranscodeResponse({
-                session_id: "s1",
-                stream_url: "/placeholder",
-                play_method: "remux"
-            }, {
-                session_id: "s1",
-                manifest_url: "/hls/master.m3u8",
-                player_start_seconds: 12,
-                can_seek_anywhere: false
-            })
-            m.assertEqual(applied.stream_url, "/hls/master.m3u8")
-            m.assertEqual(applied.play_method, "remux")
         end sub
 
-        @it("covers HLS bootstrap edges and transcode merge branches")
+        @it("explains a refused start or replan from its terminal")
         sub _()
-            m.assertFalse(Prairie.Playback.needsHlsBootstrap(invalid))
-            m.assertEqual(Prairie.Playback.applyTranscodeResponse(invalid, {}), invalid)
-            kept = Prairie.Playback.applyTranscodeResponse({ session_id: "keep" }, invalid)
-            m.assertEqual(kept.session_id, "keep")
+            refused = {
+                outcome: "adaptation_unavailable",
+                terminal: { reason: "adaptation_unavailable", message: "Conversion is off for your account", retryable: false }
+            }
+            m.assertEqual(Prairie.Playback.terminalText(refused, "reason"), "adaptation_unavailable")
+            m.assertEqual(Prairie.Playback.terminalText({ terminal: { message: {} } }, "message"), "")
+            m.assertEqual(Prairie.Playback.terminalText({ terminal: invalid }, "message"), "")
+            m.assertEqual(Prairie.Playback.terminalText(invalid, "message"), "")
+            m.assertEqual(Prairie.Playback.startFailureReason(refused), "adaptation_unavailable")
+            ' The setting is only to blame when it is on.
+            m.assertTrue(Prairie.Playback.startFailureMessage(refused, "direct").instr("Force direct play") > 0)
+            m.assertEqual(Prairie.Playback.startFailureMessage(refused, invalid), "Conversion is off for your account")
+            m.assertEqual(Prairie.Playback.startFailureMessage(refused, "transcode"), "Conversion is off for your account")
+        end sub
 
-            seekable = Prairie.Playback.applyTranscodeResponse({
-                session_id: "s1",
-                stream_url: "/placeholder",
-                play_method: "remux",
-                playback_info: { container: "mkv" }
-            }, {
-                session_id: "s2",
-                manifest_url: "/hls/master.m3u8",
-                duration_seconds: 3600,
-                player_start_seconds: 5,
-                can_seek_anywhere: true
-            })
-            m.assertEqual(seekable.session_id, "s2")
-            m.assertEqual(seekable.play_method, "transcode")
-            m.assertEqual(seekable.duration_seconds, 3600)
-            m.assertEqual(seekable.playback_info.stream_type, "hls")
-            m.assertTrue(seekable.playback_info.can_seek_anywhere)
-            m.assertEqual(seekable.playback_info.container, "mkv")
+        @it("says what a 404, 405 or 410 means for each playback request")
+        sub _()
+            outdated = "This server needs an update before it can play to this app"
+            ended = "This playback session has ended. Go back and play the title again."
+            m.assertEqual(Prairie.Playback.requestFailureMessage("playbackStart", 404), "This title isn't available on this server")
+            m.assertEqual(Prairie.Playback.requestFailureMessage("playbackStart", 405), outdated)
+            m.assertEqual(Prairie.Playback.requestFailureMessage("playbackCapabilities", 404), outdated)
+            for each pending in ["playbackReplan", "seekReplan", "audioReplan"]
+                m.assertEqual(Prairie.Playback.requestFailureMessage(pending, 404), ended)
+                m.assertEqual(Prairie.Playback.requestFailureMessage(pending, 410), ended)
+                m.assertEqual(Prairie.Playback.requestFailureMessage(pending, 405), outdated)
+            end for
+            m.assertEqual(Prairie.Playback.requestFailureMessage("playbackStart", 500), "")
+            m.assertEqual(Prairie.Playback.requestFailureMessage("playbackStart", 0), "")
+        end sub
 
+        @it("covers stream format and resume edges")
+        sub _()
             m.assertEqual(Prairie.Playback.detectStreamFormat({
                 playback_info: { stream_type: "mpegts" }
             }), "hls")
             m.assertEqual(Prairie.Playback.detectStreamFormat({
-                manifest_url: "/vod/master.m3u8",
-                stream_url: "/ignored.ts"
+                stream_url: "/vod/master.m3u8"
             }), "hls")
             m.assertEqual(Prairie.Playback.detectStreamFormat({
                 stream_url: "/manifest.mpd"
@@ -296,7 +269,6 @@ namespace tests
             m.assertEqual(playback.position, 12)
             m.assertEqual(playback.subtitles[0].track_id, "t1")
             m.assertEqual(playback.audio_track_index, 2)
-            m.assertTrue(playback.is_protocol_v3)
             m.assertEqual(playback.plan_id, "plan-12345678")
             m.assertEqual(playback.plan_attempt_key, "v3:plan-12345678")
             m.assertEqual(playback.effective_height, 0)
@@ -419,6 +391,7 @@ namespace tests
             planned = { selected_audio: { id: "a1", index: 2 }, media_file_id: 7 }
             m.assertEqual(Prairie.Playback.audioTrackIdentity(planned, 2).id, "a1")
             m.assertEqual(Prairie.Playback.audioTrackIdentity(planned, 0).id, "file:7:audio:0")
+            m.assertEqual(Prairie.Playback.audioTrackIdentity({ media_file_id: "7" }, 1).id, "file:7:audio:1")
             noAudio = ParseJson(Prairie.Playback.buildReplanBody({
                 playback_attempt_id: "a",
                 plan_id: "p",

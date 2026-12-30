@@ -1,0 +1,213 @@
+' What this Roku can play, asked of the device rather than assumed. Every claim
+' sent to the server comes from here. Without a clear "yes" from the device only
+' the baseline every Roku plays is claimed: 8-bit H.264 up to 1080p, stereo AAC,
+' SDR.
+namespace Prairie.DeviceCaps
+
+    ' Read again for every start: the display or sound system can change while
+    ' the channel is open.
+    function current() as object
+        return detect(CreateObject("roDeviceInfo"))
+    end function
+
+    ' device is roDeviceInfo, or a stand-in with the same functions.
+    function detect(device as object) as object
+        uhd = isUhdMode(device.GetVideoMode())
+        decoders = videoDecoders(device, uhd)
+        audio = audioChannels(device)
+        hdr = hdrDetails(device.GetDisplayProperties(), decoders)
+        hlsAudio = only(audio, hlsAudioCodecs())
+        return {
+            codecs_video: codecNames(decoders, ["h264", "hevc", "vp9"]),
+            hls_codecs_video: codecNames(decoders, ["h264", "hevc"]),
+            video_decode: decoders,
+            codecs_audio: codecsIn(audio),
+            hls_codecs_audio: codecsIn(hlsAudio),
+            audio_channels: audio,
+            hls_audio_channels: hlsAudio,
+            containers: ["mp4", "mpegts", "hls", "mkv"],
+            max_resolution: tallestResolution(decoders),
+            hdr: hdr.hdr10 or hdr.hlg,
+            hdr_details: hdr
+        }
+    end function
+
+    ' The caps in the shape a Live TV session takes. Live TV is always HLS.
+    function forLiveTv(caps as object) as object
+        return {
+            codecs_video: caps.hls_codecs_video,
+            codecs_audio: caps.hls_codecs_audio,
+            max_resolution: caps.max_resolution
+        }
+    end function
+
+    ' GetVideoMode answers like "1080p", "2160p60" or "2160p24b10".
+    function isUhdMode(mode as dynamic) as boolean
+        if type(mode) <> "roString" and type(mode) <> "String" then return false
+        return LCase(mode).split("p")[0].toInt() >= 2160
+    end function
+
+    ' One entry per bit depth the device decodes, each with its largest picture.
+    ' 4K is claimed only when the decoder takes it and the display shows it.
+    ' AV1 is left out: Roku answers "no" to every AV1 question that names a
+    ' container, so whether it plays from MKV cannot be asked.
+    function videoDecoders(device as object, uhd as boolean) as object
+        entries = []
+        ' H.264 is 8-bit only on Roku. Without the bit depth the server treats a
+        ' flat "h264" claim as covering High 10 (Hi10P) and direct-plays it,
+        ' which shows a green or corrupt picture.
+        h264Uhd = uhd and decodesVideoLevel(device, { codec: "h264" }, ["5.1", "5.0", "5"])
+        entries.push(decoderEntry("h264", 8, h264Uhd))
+        probes = [
+            { bits: 8, query: { codec: "hevc", profile: "main" } },
+            { bits: 10, query: { codec: "hevc", profile: "main 10" } }
+        ]
+        ' VP9 only ever plays as the original file, so it has to work from MKV.
+        if saysYes(device.CanDecodeVideo({ codec: "vp9", container: "mkv" }))
+            probes.push({ bits: 8, query: { codec: "vp9", profile: "profile 0" } })
+            probes.push({ bits: 10, query: { codec: "vp9", profile: "profile 2" } })
+        end if
+        for each probe in probes
+            if uhd and decodesVideoLevel(device, probe.query, ["5.1", "5.0"])
+                entries.push(decoderEntry(probe.query.codec, probe.bits, true))
+            else if decodesVideoLevel(device, probe.query, ["4.1", ""])
+                entries.push(decoderEntry(probe.query.codec, probe.bits, false))
+            end if
+        end for
+        return entries
+    end function
+
+    ' The largest picture of level 5.x or 4.x at the usual widths.
+    function decoderEntry(codec as string, bits as integer, uhd as boolean) as object
+        entry = { codec: codec, bit_depths: [bits], hardware: true, max_width: 2048, max_height: 1088 }
+        if uhd
+            entry.max_width = 4096
+            entry.max_height = 2176
+        end if
+        return entry
+    end function
+
+    ' True when the device takes any of the levels; "" asks without a level.
+    function decodesVideoLevel(device as object, query as object, levels as object) as boolean
+        for each level in levels
+            question = {}
+            question.append(query)
+            if level <> "" then question.level = level
+            if saysYes(device.CanDecodeVideo(question)) then return true
+        end for
+        return false
+    end function
+
+    ' CanDecodeVideo and CanDecodeAudio reply with { result: true/false, ... }.
+    function saysYes(answer as dynamic) as boolean
+        if type(answer) <> "roAssociativeArray" then return false
+        return isTrue(answer.result)
+    end function
+
+    function isTrue(value as dynamic) as boolean
+        if type(value) <> "roBoolean" and type(value) <> "Boolean" then return false
+        return value
+    end function
+
+    ' The tallest picture any decoder takes. A 720p display still gets 1080p:
+    ' the Roku scales it, which beats having the server encode it again.
+    function tallestResolution(decoders as object) as string
+        for each entry in decoders
+            if entry.max_height > 1088 then return "2160p"
+        end for
+        return "1080p"
+    end function
+
+    ' HDR needs a display that shows it and a 10-bit decoder. Roku answers Dolby
+    ' Vision with yes or no but not which profiles, and the server needs the
+    ' profiles, so none are claimed.
+    function hdrDetails(display as dynamic, decoders as object) as object
+        details = { hdr10: false, hdr10_plus: false, hlg: false, dolby_vision_profiles: [] }
+        if type(display) <> "roAssociativeArray" then return details
+        for each entry in decoders
+            if entry.bit_depths[0] = 10
+                details.hdr10 = isTrue(display.Hdr10)
+                details.hdr10_plus = isTrue(display.Hdr10Plus)
+                details.hlg = isTrue(display.HLG)
+                exit for
+            end if
+        end for
+        return details
+    end function
+
+    ' The most channels the device takes per codec; a codec it refuses is absent.
+    function audioChannels(device as object) as object
+        channels = {}
+        for each codec in hlsAudioCodecs()
+            addChannels(channels, codec, mostChannels(device, { codec: codec }))
+        end for
+        for each codec in ["flac", "vorbis", "dts"]
+            addChannels(channels, codec, mostChannels(device, { codec: codec, container: "mkv" }))
+        end for
+        if channels.aac = invalid then channels["aac"] = 2
+        ' Some Rokus deny AC-3 while sending it to a surround system.
+        output = device.GetAudioOutputChannel()
+        if type(output) = "roString" or type(output) = "String"
+            if LCase(output) = "5.1 surround"
+                if channels.ac3 = invalid or channels.ac3 < 6 then channels["ac3"] = 6
+            end if
+        end if
+        return channels
+    end function
+
+    sub addChannels(channels as object, codec as string, count as integer)
+        if count > 0 then channels[codec] = count
+    end sub
+
+    function mostChannels(device as object, query as object) as integer
+        for each count in [8, 6, 2]
+            question = { chcnt: count }
+            question.append(query)
+            if saysYes(device.CanDecodeAudio(question)) then return count
+        end for
+        return 0
+    end function
+
+    function highestChannels(channels as object) as integer
+        highest = 2
+        for each codec in channels
+            if channels[codec] > highest then highest = channels[codec]
+        end for
+        return highest
+    end function
+
+    ' The audio Roku plays from HLS segments. The rest is for original files.
+    function hlsAudioCodecs() as object
+        return ["aac", "ac3", "eac3", "mp3"]
+    end function
+
+    function only(channels as object, codecs as object) as object
+        kept = {}
+        for each codec in codecs
+            if channels[codec] <> invalid then kept[codec] = channels[codec]
+        end for
+        return kept
+    end function
+
+    function codecsIn(channels as object) as object
+        names = []
+        for each codec in ["aac", "ac3", "eac3", "mp3", "flac", "vorbis", "dts"]
+            if channels[codec] <> invalid then names.push(codec)
+        end for
+        return names
+    end function
+
+    function codecNames(decoders as object, wanted as object) as object
+        names = []
+        for each codec in wanted
+            for each entry in decoders
+                if entry.codec = codec
+                    names.push(codec)
+                    exit for
+                end if
+            end for
+        end for
+        return names
+    end function
+
+end namespace

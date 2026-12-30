@@ -54,7 +54,7 @@ namespace Prairie.PlaybackSettings
         return normalized
     end function
 
-    ' Resolve play_method for POST /api/v1/playback/start. invalid = omit (auto).
+    ' Resolve play_method for POST /api/v2/playback/start. invalid = omit (auto).
     function resolveForcedPlayMethod(settings as object) as dynamic
         if settings.forceDirectPlay = true
             return "direct"

@@ -47,8 +47,8 @@ with [prairie-smarttv](https://github.com/Prairie-Server/prairie-smarttv) 1.0.
 4. `GET /api/v2/user/libraries` · `GET /api/v2/catalog`
 5. `GET /api/v2/library/{id}/collections` · `GET /api/v2/collections`
 6. `GET /api/v2/catalog/items/{id}` · seasons/episodes · `GET /api/v2/watch/{id}`
-7. `POST /api/v2/playback/start` · progress · DELETE session _(progress, stop, audio and
-   transcode still call `/api/v1`; v2 playback protocol port pending)_
+7. `GET /api/v2/playback/capabilities` · `POST /api/v2/playback/start` · replan (quality, audio,
+   seek) · progress · DELETE session
 8. `GET /api/v2/livetv/channels` · guide · channel session
 
 Device headers: `X-Prairie-Device-Platform: roku`, `X-Prairie-Device-Name: Prairie Roku`, `X-Prairie-Client-Family: tv`.
