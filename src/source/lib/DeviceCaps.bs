@@ -5,16 +5,23 @@
 namespace Prairie.DeviceCaps
 
     ' Read again for every start: the display or sound system can change while
-    ' the channel is open.
-    function current() as object
-        return detect(CreateObject("roDeviceInfo"))
+    ' the channel is open. fileContainer is the container of the file about to
+    ' play, as the server names it, or "" when unknown.
+    function current(fileContainer = "" as dynamic) as object
+        return detect(CreateObject("roDeviceInfo"), CreateObject("roHdmiStatus"), fileContainer)
     end function
 
-    ' device is roDeviceInfo, or a stand-in with the same functions.
-    function detect(device as object) as object
-        uhd = isUhdMode(device.GetVideoMode())
+    ' device is roDeviceInfo and hdmi roHdmiStatus, or stand-ins with the same
+    ' functions.
+    function detect(device as object, hdmi as dynamic, fileContainer = "" as dynamic) as object
+        container = askedContainer(fileContainer)
+        uhd = showsUhd(device, hdmi)
+        vp9 = vp9Decoders(device, uhd, container)
+        fileAudio = fileOnlyAudio(device, container)
         decoders = videoDecoders(device, uhd)
+        decoders.append(vp9)
         audio = audioChannels(device)
+        audio.append(fileAudio)
         hdr = hdrDetails(device.GetDisplayProperties(), decoders)
         hlsAudio = only(audio, hlsAudioCodecs())
         return {
@@ -25,7 +32,7 @@ namespace Prairie.DeviceCaps
             hls_codecs_audio: codecsIn(hlsAudio),
             audio_channels: audio,
             hls_audio_channels: hlsAudio,
-            containers: ["mp4", "mpegts", "hls", "mkv"],
+            containers: claimedContainers(device, uhd, container, vp9, fileAudio),
             max_resolution: tallestResolution(decoders),
             hdr: hdr.hdr10 or hdr.hlg,
             hdr_details: hdr
@@ -39,6 +46,52 @@ namespace Prairie.DeviceCaps
             codecs_audio: caps.hls_codecs_audio,
             max_resolution: caps.max_resolution
         }
+    end function
+
+    ' The server takes one codec list for all containers, but Roku plays some
+    ' codecs from one container and not another. So the codecs are asked for the
+    ' container of the file about to play: MP4, or MKV for anything else.
+    function askedContainer(fileContainer as dynamic) as string
+        if type(fileContainer) = "roString" or type(fileContainer) = "String"
+            if LCase(fileContainer) = "mp4" then return "mp4"
+        end if
+        return "mkv"
+    end function
+
+    ' The server may pick another version of the title, so the other container is
+    ' claimed too, but only when it plays every codec claimed. MPEG-TS files are
+    ' not claimed: they come as HLS.
+    function claimedContainers(device as object, uhd as boolean, container as string, vp9 as object, fileAudio as object) as object
+        other = "mp4"
+        if container = "mp4" then other = "mkv"
+        claimed = [container, "hls"]
+        otherVp9 = vp9Decoders(device, uhd, other)
+        for each entry in vp9
+            if not coveredBy(otherVp9, entry) then return claimed
+        end for
+        otherAudio = fileOnlyAudio(device, other)
+        for each codec in fileAudio
+            if otherAudio[codec] = invalid or otherAudio[codec] < fileAudio[codec] then return claimed
+        end for
+        claimed.push(other)
+        return claimed
+    end function
+
+    ' True when one of the decoders takes the entry's bit depth and picture size.
+    function coveredBy(decoders as object, entry as object) as boolean
+        for each decoder in decoders
+            if decoder.bit_depths[0] = entry.bit_depths[0] and decoder.max_height >= entry.max_height then return true
+        end for
+        return false
+    end function
+
+    ' True when the display takes 4K. A Roku box or stick also needs HDCP 2.2 on
+    ' the HDMI link, or protected 4K does not show. A Roku TV has no such link.
+    function showsUhd(device as object, hdmi as dynamic) as boolean
+        if not isUhdMode(device.GetVideoMode()) then return false
+        if device.GetModelType() = "TV" then return true
+        if hdmi = invalid then return false
+        return isTrue(hdmi.IsHdcpActive("2.2"))
     end function
 
     ' GetVideoMode answers like "1080p", "2160p60" or "2160p24b10".
@@ -56,17 +109,33 @@ namespace Prairie.DeviceCaps
         ' H.264 is 8-bit only on Roku. Without the bit depth the server treats a
         ' flat "h264" claim as covering High 10 (Hi10P) and direct-plays it,
         ' which shows a green or corrupt picture.
-        h264Uhd = uhd and decodesVideoLevel(device, { codec: "h264" }, ["5.1", "5.0", "5"])
+        ' Roku documents its name as "mpeg4 avc"; "h264" is asked as well.
+        h264Uhd = false
+        if uhd
+            for each name in ["mpeg4 avc", "h264"]
+                if decodesVideoLevel(device, { codec: name }, ["5.1", "5.0", "5"]) then h264Uhd = true
+            end for
+        end if
         entries.push(decoderEntry("h264", 8, h264Uhd))
-        probes = [
+        entries.append(probedDecoders(device, uhd, [
             { bits: 8, query: { codec: "hevc", profile: "main" } },
             { bits: 10, query: { codec: "hevc", profile: "main 10" } }
-        ]
-        ' VP9 only ever plays as the original file, so it has to work from MKV.
-        if saysYes(device.CanDecodeVideo({ codec: "vp9", container: "mkv" }))
-            probes.push({ bits: 8, query: { codec: "vp9", profile: "profile 0" } })
-            probes.push({ bits: 10, query: { codec: "vp9", profile: "profile 2" } })
-        end if
+        ]))
+        return entries
+    end function
+
+    ' VP9 only ever plays as the original file, so every question names the
+    ' file's container.
+    function vp9Decoders(device as object, uhd as boolean, container as string) as object
+        if not saysYes(device.CanDecodeVideo({ codec: "vp9", container: container })) then return []
+        return probedDecoders(device, uhd, [
+            { bits: 8, query: { codec: "vp9", profile: "profile 0", container: container } },
+            { bits: 10, query: { codec: "vp9", profile: "profile 2", container: container } }
+        ])
+    end function
+
+    function probedDecoders(device as object, uhd as boolean, probes as object) as object
+        entries = []
         for each probe in probes
             if uhd and decodesVideoLevel(device, probe.query, ["5.1", "5.0"])
                 entries.push(decoderEntry(probe.query.codec, probe.bits, true))
@@ -135,14 +204,23 @@ namespace Prairie.DeviceCaps
         return details
     end function
 
+    ' The most channels per codec that only plays as the original file.
+    function fileOnlyAudio(device as object, container as string) as object
+        channels = {}
+        for each codec in ["flac", "vorbis", "dts"]
+            addChannels(channels, codec, mostChannels(device, { codec: codec, container: container }))
+        end for
+        ' A Roku can say yes to 8-channel DTS and then never start it, while 5.1
+        ' plays.
+        if channels.dts <> invalid and channels.dts > 6 then channels["dts"] = 6
+        return channels
+    end function
+
     ' The most channels the device takes per codec; a codec it refuses is absent.
     function audioChannels(device as object) as object
         channels = {}
         for each codec in hlsAudioCodecs()
             addChannels(channels, codec, mostChannels(device, { codec: codec }))
-        end for
-        for each codec in ["flac", "vorbis", "dts"]
-            addChannels(channels, codec, mostChannels(device, { codec: codec, container: "mkv" }))
         end for
         if channels.aac = invalid then channels["aac"] = 2
         ' Some Rokus deny AC-3 while sending it to a surround system.

@@ -123,7 +123,7 @@ namespace Prairie.Playback
     end function
 
     function buildStartBody(input as object) as string
-        caps = Prairie.DeviceCaps.current()
+        caps = Prairie.DeviceCaps.current(input.fileContainer)
         body = {
             protocol_version: 3,
             client_features: clientFeatures(),
@@ -303,8 +303,10 @@ namespace Prairie.Playback
             end if
         end if
         duration = invalid
-        if plan.source <> invalid and plan.source.duration_seconds <> invalid
+        sourceContainer = invalid
+        if plan.source <> invalid
             duration = plan.source.duration_seconds
+            sourceContainer = plan.source.container
         end if
         canSeekAnywhere = false
         videoCodec = invalid
@@ -331,6 +333,7 @@ namespace Prairie.Playback
         return {
             session_id: sessionId,
             media_file_id: plan.effective_media_file_id,
+            source_container: sourceContainer,
             play_method: playMethod,
             position: position,
             is_paused: false,
@@ -424,7 +427,7 @@ namespace Prairie.Playback
         attemptId = playback.playback_attempt_id as string
         planId = playback.plan_id as string
         planKey = playback.plan_attempt_key as string
-        caps = Prairie.DeviceCaps.current()
+        caps = Prairie.DeviceCaps.current(playback.source_container)
         body = {
             protocol_version: 3,
             client_features: clientFeatures(),

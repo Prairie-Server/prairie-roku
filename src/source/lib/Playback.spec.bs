@@ -109,6 +109,19 @@ namespace tests
             end for
         end sub
 
+        @it("asks about the container of the file that plays, on start and on replan")
+        sub _()
+            for each container in ["mp4", "mkv"]
+                start = ParseJson(Prairie.Playback.buildStartBody({ fileId: 9, profileId: "p1", fileContainer: container }))
+                m.assertEqual(start.client_capabilities.containers[0], container)
+                playback = Prairie.Playback.normalizeStartResponse({ session_id: "s", playback_plan: { plan_id: "p", plan_attempt_key: "k", delivery: "original_http", source: { container: container }, stream: { url: "/u", protocol: "progressive" } } })
+                m.assertEqual(playback.source_container, container)
+                playback.playback_attempt_id = "a"
+                replan = ParseJson(Prairie.Playback.buildReplanBody(playback, "auto", 0.0))
+                m.assertEqual(replan.client_capabilities.containers[0], container)
+            end for
+        end sub
+
         @it("claims only what the device can do, everywhere it is claimed")
         sub _()
             caps = {
