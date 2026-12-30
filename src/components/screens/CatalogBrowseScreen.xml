@@ -14,6 +14,12 @@
   The page kind follows `eyebrow` (Library, Collection, Home, Browse,
   Box Set …, Requests …). A sort or type chip sets sortKey / sortOrder /
   typeFilter and fires queryChanged; the scene reloads the first page.
+
+  A library sorted by title gets an A to Z rail on the right once letterIndex
+  is set (LetterIndex.bs). A letter fires jumpRequested with its position; the
+  list may then start at listStart instead of 0, and Up from its first row
+  fires previousRequested for the rows before it. placeIndex, set before
+  items, is the card to focus when those items arrive.
 -->
 <component name="CatalogBrowseScreen" extends="Group">
     <interface>
@@ -36,7 +42,15 @@
         <field id="actionText" type="string" value="" />
         <field id="actionRequested" type="boolean" value="false" alwaysNotify="true" />
         <field id="playRequested" type="assocarray" alwaysNotify="true" />
+        <field id="letterIndex" type="assocarray" />
+        <field id="listStart" type="integer" value="0" />
+        <field id="placeIndex" type="integer" value="-1" />
+        <field id="focusedIndex" type="integer" value="0" />
+        <field id="selectedIndex" type="integer" value="-1" />
+        <field id="jumpRequested" type="integer" value="-1" alwaysNotify="true" />
+        <field id="previousRequested" type="boolean" value="false" alwaysNotify="true" />
         <function name="focusDefault" />
+        <function name="focusItem" />
     </interface>
     <script type="text/brightscript" uri="CatalogBrowseScreen.bs" />
     <script type="text/brightscript" uri="pkg:/components/Fonts.bs" />
@@ -72,6 +86,8 @@
                 rowFocusAnimationStyle="floatingFocus"
             />
         </Group>
+
+        <AlphabetRail id="rail" translation="[1872, 264]" visible="false" />
 
         <PrairieButton id="moreButton" primary="true" icon="load-more" text="Load more" visible="false" />
     </children>

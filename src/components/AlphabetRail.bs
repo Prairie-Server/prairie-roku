@@ -1,0 +1,120 @@
+import "pkg:/source/lib/Theme.bs"
+import "pkg:/source/lib/LetterIndex.bs"
+
+function cellHeight() as integer
+    return 29
+end function
+
+sub init()
+    m.colors = Prairie.Theme.colors()
+    m.fill = m.top.findNode("fill")
+    m.repeat = m.top.findNode("repeat")
+    m.picked = ""
+    m.wasFocused = false
+    m.direction = 0
+    m.labels = []
+    cells = m.top.findNode("cells")
+    font = prairieFont(20)
+    letters = Prairie.LetterIndex.railLetters()
+    for i = 0 to letters.count() - 1
+        label = cells.createChild("Label")
+        label.text = letters[i]
+        label.font = font
+        label.width = 36
+        label.height = cellHeight()
+        label.horizAlign = "center"
+        label.vertAlign = "center"
+        label.translation = [0, i * cellHeight()]
+        m.labels.push(label)
+    end for
+    m.top.focusable = true
+    m.top.observeField("focusedChild", "onFocus")
+    m.repeat.observeField("fire", "onRepeat")
+    paint()
+end sub
+
+' Focus starts at the letter in view.
+sub onFocus()
+    focused = m.top.hasFocus()
+    if focused and not m.wasFocused
+        m.picked = m.top.currentLetter
+        if Prairie.LetterIndex.positionOf(m.top.letterIndex, m.picked) < 0
+            m.picked = Prairie.LetterIndex.stepLetter(m.top.letterIndex, "", 1)
+        end if
+    else if not focused
+        stopRepeat()
+    end if
+    m.wasFocused = focused
+    paint()
+end sub
+
+sub paint()
+    focused = m.top.hasFocus()
+    m.fill.visible = false
+    for i = 0 to m.labels.count() - 1
+        label = m.labels[i]
+        letter = label.text
+        label.opacity = 1
+        if focused and letter = m.picked
+            m.fill.translation = [0, i * cellHeight()]
+            m.fill.visible = true
+            label.color = m.colors.ink
+        else if letter = m.top.currentLetter
+            label.color = m.colors.amber
+        else
+            label.color = m.colors.muted
+            if Prairie.LetterIndex.positionOf(m.top.letterIndex, letter) < 0
+                label.opacity = 0.35
+            end if
+        end if
+    end for
+end sub
+
+function move() as boolean
+    letter = Prairie.LetterIndex.stepLetter(m.top.letterIndex, m.picked, m.direction)
+    if letter.len() = 0
+        return false
+    end if
+    m.picked = letter
+    paint()
+    return true
+end function
+
+sub stopRepeat()
+    m.repeat.control = "stop"
+end sub
+
+sub onRepeat()
+    if not m.top.hasFocus() or not move()
+        return
+    end if
+    m.repeat.duration = 0.09
+    m.repeat.control = "start"
+end sub
+
+function onKeyEvent(key as string, press as boolean) as boolean
+    if not press
+        stopRepeat()
+        return false
+    end if
+    if key = "up" or key = "down"
+        m.direction = 1
+        if key = "up"
+            m.direction = -1
+        end if
+        if not move()
+            return false
+        end if
+        m.repeat.duration = 0.45
+        m.repeat.control = "start"
+        return true
+    end if
+    if key = "OK" or key = "play"
+        position = Prairie.LetterIndex.positionOf(m.top.letterIndex, m.picked)
+        if position >= 0
+            m.top.jumpRequested = position
+        end if
+        return true
+    end if
+    return false
+end function

@@ -1,0 +1,138 @@
+import "pkg:/source/lib/ApiClient.bs"
+import "pkg:/source/lib/Catalog.bs"
+
+' Skip to a letter: where each letter starts in a title-sorted library, and
+' which part of the list to load to land there.
+namespace Prairie.LetterIndex
+
+    ' POST /api/v2/catalog/letters for the same list as the catalog query
+    ' { libraryId, type, order }.
+    function buildRequest(query as object, options as object) as object
+        body = { order: "asc" }
+        if query.libraryId <> invalid
+            body.library_id = (query.libraryId as integer).toStr()
+        end if
+        if query.type <> invalid and (query.type as string).len() > 0
+            body.type = query.type as string
+        end if
+        if query.order <> invalid and (query.order as string).len() > 0
+            body.order = query.order as string
+        end if
+        return Prairie.Api.buildRequest(options, "/api/v2/catalog/letters", "POST", FormatJson(body))
+    end function
+
+    ' The rail, top to bottom: titles that start with no letter file under #.
+    function railLetters() as object
+        return ["#", "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z"]
+    end function
+
+    ' { letter, position } entries with a rail letter and a usable position.
+    function entriesFrom(data as object, key as string) as object
+        entries = []
+        for each raw in Prairie.Catalog.arrayFromResponse(data, key)
+            if type(raw) = "roAssociativeArray" and raw.letter <> invalid and Prairie.Catalog.isNumber(raw.position) and raw.position >= 0
+                letter = UCase(raw.letter.toStr())
+                if railIndex(letter) >= 0
+                    entries.push({ letter: letter, position: Int(raw.position) })
+                end if
+            end if
+        end for
+        return entries
+    end function
+
+    ' { positions: { letter: position }, runs: [{ letter, position }] }, or
+    ' invalid when there is nothing to skip between.
+    function fromResponse(data as dynamic) as dynamic
+        if type(data) <> "roAssociativeArray"
+            return invalid
+        end if
+        letters = entriesFrom(data, "letters")
+        if letters.count() < 2
+            return invalid
+        end if
+        positions = {}
+        for each entry in letters
+            positions[entry.letter] = entry.position
+        end for
+        runs = entriesFrom(data, "runs")
+        if runs.count() = 0
+            runs = letters
+        end if
+        runs.sortBy("position")
+        return { positions: positions, runs: runs }
+    end function
+
+    function railIndex(letter as string) as integer
+        letters = railLetters()
+        for i = 0 to letters.count() - 1
+            if letters[i] = letter
+                return i
+            end if
+        end for
+        return -1
+    end function
+
+    ' Where a letter's titles start, or -1 when it has none.
+    function positionOf(index as dynamic, letter as string) as integer
+        if index = invalid or index.positions = invalid or index.positions[letter] = invalid
+            return -1
+        end if
+        return index.positions[letter] as integer
+    end function
+
+    ' The letter that the title at a position files under, or "".
+    function letterAt(index as dynamic, position as integer) as string
+        letter = ""
+        if index = invalid or index.runs = invalid
+            return letter
+        end if
+        for each entry in index.runs
+            if entry.position > position
+                exit for
+            end if
+            letter = entry.letter as string
+        end for
+        return letter
+    end function
+
+    ' The next letter with titles above (step -1) or below (direction 1) a letter,
+    ' or "" past the end. From "" the search starts at the rail's edge.
+    function stepLetter(index as dynamic, letter as string, direction as integer) as string
+        letters = railLetters()
+        at = railIndex(letter) + direction
+        if at < -1
+            at = letters.count() - 1
+        end if
+        while at >= 0 and at < letters.count()
+            if positionOf(index, letters[at]) >= 0
+                return letters[at]
+            end if
+            at = at + direction
+        end while
+        return ""
+    end function
+
+    ' The page to load to show a position: { start, focus }. It starts on a
+    ' whole grid row, or at the top when the first page holds the position;
+    ' focus is the position's place in the page.
+    function jumpWindow(position as integer, columns as integer, pageSize as integer) as object
+        if position <= 0
+            return { start: 0, focus: 0 }
+        end if
+        if position < pageSize
+            return { start: 0, focus: position }
+        end if
+        focus = position mod columns
+        return { start: position - focus, focus: focus }
+    end function
+
+    ' The rows before a list that starts at `start`: { offset, limit }.
+    function previousWindow(start as integer, columns as integer, rows as integer) as object
+        offset = start - columns * rows
+        if offset < 0
+            offset = 0
+        end if
+        return { offset: offset, limit: start - offset }
+    end function
+
+end namespace

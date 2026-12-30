@@ -2,6 +2,7 @@ import "pkg:/source/lib/Theme.bs"
 import "pkg:/source/lib/ArtworkUrl.bs"
 import "pkg:/source/lib/HomeCards.bs"
 import "pkg:/source/lib/WatchedState.bs"
+import "pkg:/source/lib/LetterIndex.bs"
 
 ' Grid geometry (PosterGrid in poster_card.dart x 1.5): 7 columns of
 ' 240 x 462 cards with 24 / 30 px gaps, centred (x 48).
@@ -46,6 +47,7 @@ sub init()
     m.gridClip = m.top.findNode("gridClip")
     m.grid = m.top.findNode("grid")
     m.moreButton = m.top.findNode("moreButton")
+    m.rail = m.top.findNode("rail")
 
     m.summaryLabel.font = prairieFont(21)
     m.errorLabel.font = prairieFont(21)
@@ -70,6 +72,10 @@ sub init()
     m.top.observeField("busy", "onBusy")
     m.top.observeField("errorText", "onStatus")
     m.top.observeField("actionText", "onActionText")
+    m.top.observeField("sortKey", "onSortKey")
+    m.top.observeField("letterIndex", "onLetterIndex")
+    m.rail.observeField("jumpRequested", "onRailJump")
+    m.grid.observeField("rowItemFocused", "onItemFocused")
     m.grid.observeField("rowItemSelected", "onItemSelected")
     onKind()
 end sub
@@ -170,6 +176,19 @@ sub paintChips()
     end for
 end sub
 
+' The scene restores a page's sort; the chips and summary follow.
+sub onSortKey()
+    options = sortOptions()
+    for i = 0 to options.count() - 1
+        if options[i].key = m.top.sortKey
+            m.sortIndex = i
+        end if
+    end for
+    paintChips()
+    onLetterIndex()
+    onStatus()
+end sub
+
 sub focusChip(index as integer)
     if index < 0 or index >= m.chips.count()
         return
@@ -224,7 +243,12 @@ sub layoutPage()
     m.summaryLabel.translation = [36, statusTop]
     m.errorLabel.translation = [36, statusTop]
     top = gridTop()
-    m.grid.translation = [36, top]
+    ' The rail needs the space right of the cards, so they move left.
+    gridLeft = 36
+    if m.rail.visible
+        gridLeft = 12
+    end if
+    m.grid.translation = [gridLeft, top]
     clipTop = top - 16
     bottom = 1080
     if m.moreButton.visible
@@ -233,6 +257,53 @@ sub layoutPage()
     m.gridClip.clippingRect = [0, clipTop, 1920, bottom - clipTop]
     m.moreButton.translation = [Int((1920 - m.moreButton.width) / 2), moreButtonTop()]
     m.actionButton.translation = [1884 - m.actionButton.width, 36]
+end sub
+
+' ---------------------------------------------------------- letter rail ----
+
+sub onLetterIndex()
+    hadFocus = m.rail.hasFocus()
+    m.rail.letterIndex = m.top.letterIndex
+    m.rail.visible = m.kind = "library" and m.top.sortKey = "title" and m.top.letterIndex <> invalid
+    if hadFocus and not m.rail.visible
+        focusBelowAppBar()
+    end if
+    layoutPage()
+    paintRailLetter()
+end sub
+
+sub onItemFocused()
+    position = m.grid.rowItemFocused
+    if position <> invalid and position.count() = 2 and position[0] >= 0
+        m.top.focusedIndex = position[0] * gridColumns() + position[1]
+        paintRailLetter()
+    end if
+end sub
+
+' Marks the letter that the grid's card files under.
+sub paintRailLetter()
+    if m.rail.visible
+        m.rail.currentLetter = Prairie.LetterIndex.letterAt(m.top.letterIndex, m.top.listStart + m.top.focusedIndex)
+    end if
+end sub
+
+' The grid takes focus at once and moves to the letter when it is loaded.
+sub onRailJump()
+    ' One read at a time, as for the chips.
+    if m.top.busy or not hasItems()
+        return
+    end if
+    m.grid.setFocus(true)
+    m.top.jumpRequested = m.rail.jumpRequested
+end sub
+
+' Focuses a loaded card.
+sub focusItem(index as integer)
+    if index < 0 or index >= m.renderedCount
+        return
+    end if
+    m.grid.jumpToRowItem = [index \ gridColumns(), index mod gridColumns()]
+    m.grid.setFocus(true)
 end sub
 
 ' ---------------------------------------------------------------- state ----
@@ -399,7 +470,8 @@ sub appendCards(content as object, items as object, start as integer)
 end sub
 
 ' A next page extends the grid in place (focus moves to its first card when
-' Load more asked for it); anything else rebuilds the grid.
+' Load more asked for it); anything else rebuilds the grid, on the card at
+' placeIndex when the scene set one.
 sub onItems()
     items = m.top.items
     if type(items) <> "roArray"
@@ -409,6 +481,14 @@ sub onItems()
     firstId = ""
     if count > 0
         firstId = contentIdOf(items[0])
+    end if
+    place = m.top.placeIndex
+    if place >= 0
+        m.rebuild = true
+        m.top.placeIndex = -1
+        if place >= count
+            place = count - 1
+        end if
     end if
     extends = not m.rebuild and m.renderedCount > 0 and count > m.renderedCount and firstId = m.firstId and m.grid.content <> invalid
     if extends
@@ -421,11 +501,21 @@ sub onItems()
         content = CreateObject("roSGNode", "ContentNode")
         appendCards(content, items, 0)
         m.grid.content = content
+        if place >= 0
+            m.jumpTo = [place \ gridColumns(), place mod gridColumns()]
+        end if
     end if
     m.rebuild = false
     m.renderedCount = count
     m.firstId = firstId
     onStatus()
+    if not extends
+        m.top.focusedIndex = 0
+        if place > 0
+            m.top.focusedIndex = place
+        end if
+    end if
+    paintRailLetter()
 end sub
 
 ' ---------------------------------------------------------------- focus ----
@@ -434,12 +524,15 @@ sub focusDefault()
     if m.jumpTo <> invalid and hasItems()
         m.grid.jumpToRowItem = m.jumpTo
         m.jumpTo = invalid
-        m.grid.setFocus(true)
+        ' Not when the viewer has moved to the page's controls meanwhile.
+        if not chipsHaveFocus() and not m.backButton.hasFocus() and not m.rail.hasFocus()
+            m.grid.setFocus(true)
+        end if
         return
     end if
     m.jumpTo = invalid
     ' A chip keeps focus while its sort loads; Load more while it loads.
-    if chipsHaveFocus() or (m.moreButton.visible and m.moreButton.hasFocus())
+    if chipsHaveFocus() or m.rail.hasFocus() or (m.moreButton.visible and m.moreButton.hasFocus())
         return
     end if
     if m.actionButton.visible
@@ -476,6 +569,8 @@ sub onItemSelected()
     if item = invalid or item.contentId = invalid or (item.contentId as string).len() = 0
         return
     end if
+    position = m.grid.rowItemSelected
+    m.top.selectedIndex = position[0] * gridColumns() + position[1]
     m.top.selectedContentId = item.contentId
 end sub
 
@@ -549,6 +644,16 @@ function onChipKey(key as string) as boolean
     return true
 end function
 
+' The rail handles its own moves; Up past its first letter gets here.
+function onRailKey(key as string) as boolean
+    if key = "up"
+        focusAboveGrid()
+    else if key = "left" and hasItems()
+        m.grid.setFocus(true)
+    end if
+    return true
+end function
+
 function onKeyEvent(key as string, press as boolean) as boolean
     if not press
         return false
@@ -566,6 +671,9 @@ function onKeyEvent(key as string, press as boolean) as boolean
     if chipsHaveFocus()
         return onChipKey(key)
     end if
+    if m.rail.hasFocus()
+        return onRailKey(key)
+    end if
     if m.moreButton.visible and m.moreButton.hasFocus()
         if key = "OK" or key = "play"
             if not m.top.busy
@@ -577,9 +685,16 @@ function onKeyEvent(key as string, press as boolean) as boolean
         return true
     end if
     if m.grid.isInFocusChain()
-        ' Reached only past the grid's first or last row.
+        ' Reached only past the grid's edges.
         if key = "up"
-            focusAboveGrid()
+            if m.top.listStart = 0
+                focusAboveGrid()
+            else if not m.top.busy
+                m.top.previousRequested = true
+            end if
+            return true
+        else if key = "right" and m.rail.visible
+            m.rail.setFocus(true)
             return true
         else if key = "down" and m.moreButton.visible
             m.moreButton.setFocus(true)

@@ -1,0 +1,134 @@
+import "pkg:/source/lib/LetterIndex.bs"
+
+namespace tests
+
+    function sampleIndex() as dynamic
+        return Prairie.LetterIndex.fromResponse({
+            total: 40,
+            letters: [
+                { letter: "#", count: 3, position: 0 },
+                { letter: "B", count: 7, position: 3 },
+                { letter: "T", count: 30, position: 10 }
+            ],
+            runs: [
+                { letter: "#", position: 0 },
+                { letter: "B", position: 3 },
+                { letter: "T", position: 10 }
+            ]
+        })
+    end function
+
+    @suite("Prairie.LetterIndex")
+    class LetterIndexSuite extends rooibos.BaseTestSuite
+
+        @describe("buildRequest")
+
+        @it("asks for the same list as the catalog query")
+        sub _()
+            request = Prairie.LetterIndex.buildRequest({ libraryId: 7, type: "series", order: "desc" }, { serverUrl: "http://server", accessToken: "t" })
+            m.assertEqual(request.method, "POST")
+            m.assertTrue(request.url.instr("/api/v2/catalog/letters") > 0)
+            body = ParseJson(request.body)
+            m.assertEqual(body.library_id, "7")
+            m.assertEqual(body.type, "series")
+            m.assertEqual(body.order, "desc")
+        end sub
+
+        @it("leaves out an empty type and sorts ascending by default")
+        sub _()
+            request = Prairie.LetterIndex.buildRequest({ type: "", order: "" }, { serverUrl: "http://server", accessToken: "t" })
+            body = ParseJson(request.body)
+            m.assertInvalid(body.type)
+            m.assertInvalid(body.library_id)
+            m.assertEqual(body.order, "asc")
+        end sub
+
+        @describe("fromResponse")
+
+        @it("reads where each letter starts")
+        sub _()
+            index = sampleIndex()
+            m.assertEqual(Prairie.LetterIndex.positionOf(index, "#"), 0)
+            m.assertEqual(Prairie.LetterIndex.positionOf(index, "T"), 10)
+            m.assertEqual(Prairie.LetterIndex.positionOf(index, "C"), -1)
+        end sub
+
+        @it("is invalid without at least two letters")
+        sub _()
+            m.assertInvalid(Prairie.LetterIndex.fromResponse(invalid))
+            m.assertInvalid(Prairie.LetterIndex.fromResponse({}))
+            m.assertInvalid(Prairie.LetterIndex.fromResponse({ letters: [{ letter: "A", position: 0 }] }))
+        end sub
+
+        @it("skips broken entries and falls back to the letters for runs")
+        sub _()
+            index = Prairie.LetterIndex.fromResponse({
+                letters: ["x", { letter: "É", position: 1 }, { letter: "A" }, { letter: "C", position: 5 }, { letter: "b", position: 2 }]
+            })
+            m.assertEqual(index.runs.count(), 2)
+            m.assertEqual(Prairie.LetterIndex.letterAt(index, 4), "B")
+            m.assertEqual(Prairie.LetterIndex.letterAt(index, 5), "C")
+        end sub
+
+        @describe("letterAt")
+
+        @it("names the letter a position falls under")
+        sub _()
+            index = sampleIndex()
+            m.assertEqual(Prairie.LetterIndex.letterAt(index, 0), "#")
+            m.assertEqual(Prairie.LetterIndex.letterAt(index, 9), "B")
+            m.assertEqual(Prairie.LetterIndex.letterAt(index, 39), "T")
+            m.assertEqual(Prairie.LetterIndex.letterAt(index, -1), "")
+            m.assertEqual(Prairie.LetterIndex.letterAt(invalid, 3), "")
+            m.assertEqual(Prairie.LetterIndex.positionOf(invalid, "A"), -1)
+        end sub
+
+        @describe("stepLetter")
+
+        @it("skips letters without titles and stops at the ends")
+        sub _()
+            index = sampleIndex()
+            m.assertEqual(Prairie.LetterIndex.stepLetter(index, "#", 1), "B")
+            m.assertEqual(Prairie.LetterIndex.stepLetter(index, "B", 1), "T")
+            m.assertEqual(Prairie.LetterIndex.stepLetter(index, "T", 1), "")
+            m.assertEqual(Prairie.LetterIndex.stepLetter(index, "T", -1), "B")
+            m.assertEqual(Prairie.LetterIndex.stepLetter(index, "#", -1), "")
+        end sub
+
+        @it("starts at an edge without a letter")
+        sub _()
+            index = sampleIndex()
+            m.assertEqual(Prairie.LetterIndex.stepLetter(index, "", 1), "#")
+            m.assertEqual(Prairie.LetterIndex.stepLetter(index, "", -1), "T")
+        end sub
+
+        @describe("windows")
+
+        @it("starts a jump on a whole row")
+        sub _()
+            window = Prairie.LetterIndex.jumpWindow(102, 7, 48)
+            m.assertEqual(window.start, 98)
+            m.assertEqual(window.focus, 4)
+        end sub
+
+        @it("starts at the top when the first page holds the position")
+        sub _()
+            window = Prairie.LetterIndex.jumpWindow(47, 7, 48)
+            m.assertEqual(window.start, 0)
+            m.assertEqual(window.focus, 47)
+            m.assertEqual(Prairie.LetterIndex.jumpWindow(-1, 7, 48).focus, 0)
+        end sub
+
+        @it("reads whole rows back to the top")
+        sub _()
+            window = Prairie.LetterIndex.previousWindow(98, 7, 7)
+            m.assertEqual(window.offset, 49)
+            m.assertEqual(window.limit, 49)
+            window = Prairie.LetterIndex.previousWindow(14, 7, 7)
+            m.assertEqual(window.offset, 0)
+            m.assertEqual(window.limit, 14)
+        end sub
+
+    end class
+
+end namespace
