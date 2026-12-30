@@ -1657,8 +1657,12 @@ sub sendPlaybackStart()
     end if
     forced = Prairie.Playback.forcedPlayMethodFromStore(m.store)
     settings = Prairie.PlaybackSettings.load(m.store)
+    fileContainer = invalid
+    version = activeWatchVersion()
+    if version <> invalid then fileContainer = version.container
     body = Prairie.Playback.buildStartBody({
         fileId: m.playLaunch.fileId,
+        fileContainer: fileContainer,
         profileId: m.session.profileId,
         forcedPlayMethod: forced,
         qualityPreference: settings.preferredQuality,
