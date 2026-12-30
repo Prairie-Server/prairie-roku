@@ -12,6 +12,7 @@ import "pkg:/source/lib/Catalog.bs"
 import "pkg:/source/lib/Collections.bs"
 import "pkg:/source/lib/Watch.bs"
 import "pkg:/source/lib/Playback.bs"
+import "pkg:/source/lib/DeviceCaps.bs"
 import "pkg:/source/lib/QualityLadder.bs"
 import "pkg:/source/lib/Trickplay.bs"
 import "pkg:/source/lib/Captions.bs"
@@ -2421,7 +2422,7 @@ sub onLiveChannelChosen()
     m.pending = "liveSession"
     m.screen.busy = true
     path = Prairie.LiveTv.channelSessionPath(channel.id as string)
-    body = Prairie.LiveTv.buildSessionStartBody(Prairie.Playback.defaultCapabilities())
+    body = Prairie.LiveTv.buildSessionStartBody(Prairie.DeviceCaps.forLiveTv(Prairie.DeviceCaps.current()))
     m.httpTask.request = Prairie.Api.buildRequest(Prairie.Api.sessionOptions(m.session), path, "POST", body)
     m.httpTask.control = "RUN"
 end sub

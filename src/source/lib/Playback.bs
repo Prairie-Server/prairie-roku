@@ -3,6 +3,7 @@ import "pkg:/source/lib/Timeline.bs"
 import "pkg:/source/lib/UrlUtils.bs"
 import "pkg:/source/lib/PlaybackSettings.bs"
 import "pkg:/source/lib/QualityLadder.bs"
+import "pkg:/source/lib/DeviceCaps.bs"
 
 namespace Prairie.Playback
 
@@ -107,32 +108,6 @@ namespace Prairie.Playback
         return LCase(CreateObject("roDeviceInfo").GetRandomUUID())
     end function
 
-    ' HD-only Rokus have no HEVC decoder. The player cannot recover from a file
-    ' it cannot decode, so tell the server and let it send H.264 instead.
-    function deviceVideoCodecs() as object
-        return videoCodecsFor(CreateObject("roDeviceInfo").CanDecodeVideo({ codec: "hevc" }))
-    end function
-
-    ' hevcAnswer is CanDecodeVideo's reply. Only a clear "no" drops HEVC.
-    function videoCodecsFor(hevcAnswer as dynamic) as object
-        if type(hevcAnswer) = "roAssociativeArray" and hevcAnswer.result <> invalid
-            if hevcAnswer.result = false
-                return ["h264"]
-            end if
-        end if
-        return ["h264", "hevc"]
-    end function
-
-    function defaultCapabilities() as object
-        return {
-            codecs_video: deviceVideoCodecs(),
-            codecs_audio: ["aac", "ac3", "eac3", "mp3"],
-            containers: ["mp4", "mpegts", "hls", "mkv"],
-            max_resolution: "2160p",
-            hdr: true
-        }
-    end function
-
     ' The three hls_*_renditions features have the server list every embedded
     ' text subtitle in the HLS stream (transcodes and copies), where the Video
     ' node finds them as availableSubtitleTracks.
@@ -148,7 +123,7 @@ namespace Prairie.Playback
     end function
 
     function buildStartBody(input as object) as string
-        caps = defaultCapabilities()
+        caps = Prairie.DeviceCaps.current()
         body = {
             protocol_version: 3,
             client_features: clientFeatures(),
@@ -160,7 +135,7 @@ namespace Prairie.Playback
             progress_persistence: "server",
             metered: false,
             client_capabilities: buildClientCapabilities(caps),
-            client_playback_context: buildClientPlaybackContext(caps.codecs_video)
+            client_playback_context: buildClientPlaybackContext(caps)
         }
         if input.installationId <> invalid and (input.installationId as string).len() > 0
             body.installation_id = input.installationId as string
@@ -193,8 +168,9 @@ namespace Prairie.Playback
         return FormatJson(body)
     end function
 
+    ' caps is Prairie.DeviceCaps.detect's answer, here and below.
     function buildClientCapabilities(caps as object) as object
-        result = {
+        return {
             video_evidence: "declared",
             audio_evidence: "declared",
             codecs_video: caps.codecs_video,
@@ -203,33 +179,12 @@ namespace Prairie.Playback
             containers: caps.containers,
             max_resolution: caps.max_resolution,
             hdr: caps.hdr,
-            hdr_details: {
-                hdr10: caps.hdr,
-                hdr10_plus: false,
-                hlg: false,
-                dolby_vision_profiles: []
-            }
+            hdr_details: caps.hdr_details,
+            video_decode: caps.video_decode
         }
-        ' Roku hardware decoders take 8-bit H.264 only. Without this entry the
-        ' server treats a flat "h264" claim as covering High 10 (Hi10P) and
-        ' direct-plays it, which shows a green or corrupt picture.
-        if hasCodec(caps.codecs_video, "h264")
-            result.video_decode = [{ codec: "h264", bit_depths: [8], hardware: true }]
-        end if
-        return result
     end function
 
-    function hasCodec(codecs as dynamic, name as string) as boolean
-        if type(codecs) <> "roArray" then return false
-        for each c in codecs
-            if type(c) = "roString" or type(c) = "String"
-                if LCase(c) = name then return true
-            end if
-        end for
-        return false
-    end function
-
-    function buildClientPlaybackContext(videoCodecs as object) as object
+    function buildClientPlaybackContext(caps as object) as object
         appInfo = CreateObject("roAppInfo")
         version = "1.0.0"
         if appInfo <> invalid and appInfo.GetVersion() <> invalid
@@ -245,22 +200,18 @@ namespace Prairie.Playback
             },
             output: {
                 sink_type: "display",
-                hdr_details: {
-                    hdr10: true,
-                    hdr10_plus: false,
-                    hlg: false,
-                    dolby_vision_profiles: []
-                }
+                hdr_details: caps.hdr_details
             },
             deliveries: {
                 original_http: {
                     enabled: true,
                     supported_on_device: true,
-                    containers: ["mp4", "mpegts", "hls", "mkv"],
-                    video_codecs: videoCodecs,
-                    audio_decode_codecs: ["aac", "ac3", "eac3", "mp3"],
+                    containers: caps.containers,
+                    video_codecs: caps.codecs_video,
+                    audio_decode_codecs: caps.codecs_audio,
                     audio_passthrough_codecs: [],
-                    max_channels: 6,
+                    max_channels: Prairie.DeviceCaps.highestChannels(caps.audio_channels),
+                    max_channels_by_codec: caps.audio_channels,
                     subtitles: { embedded_text: false, sidecar_text: false, ass_styling: false, embedded_bitmap: false, sidecar_bitmap: false, font_attachments: false },
                     features: [], auth_header_refresh: false, validated_claims: [], transformations: []
                 },
@@ -271,11 +222,12 @@ namespace Prairie.Playback
                 progressive: {
                     enabled: false,
                     supported_on_device: false,
-                    containers: ["mp4", "mpegts", "hls", "mkv"],
-                    video_codecs: videoCodecs,
-                    audio_decode_codecs: ["aac", "ac3", "eac3", "mp3"],
+                    containers: caps.containers,
+                    video_codecs: caps.codecs_video,
+                    audio_decode_codecs: caps.codecs_audio,
                     audio_passthrough_codecs: [],
-                    max_channels: 6,
+                    max_channels: Prairie.DeviceCaps.highestChannels(caps.audio_channels),
+                    max_channels_by_codec: caps.audio_channels,
                     subtitles: { embedded_text: false, sidecar_text: false, ass_styling: false, embedded_bitmap: false, sidecar_bitmap: false, font_attachments: false },
                     features: [], auth_header_refresh: false, validated_claims: [], transformations: []
                 },
@@ -285,10 +237,11 @@ namespace Prairie.Playback
                     enabled: true,
                     supported_on_device: true,
                     containers: ["hls"],
-                    video_codecs: videoCodecs,
-                    audio_decode_codecs: ["aac", "ac3", "eac3", "mp3"],
+                    video_codecs: caps.hls_codecs_video,
+                    audio_decode_codecs: caps.hls_codecs_audio,
                     audio_passthrough_codecs: [],
-                    max_channels: 6,
+                    max_channels: Prairie.DeviceCaps.highestChannels(caps.hls_audio_channels),
+                    max_channels_by_codec: caps.hls_audio_channels,
                     subtitles: { embedded_text: false, sidecar_text: false, ass_styling: false, embedded_bitmap: false, sidecar_bitmap: false, font_attachments: false },
                     features: ["hls_copy_mpegts_v1"], auth_header_refresh: false, validated_claims: [], transformations: []
                 }
@@ -471,7 +424,7 @@ namespace Prairie.Playback
         attemptId = playback.playback_attempt_id as string
         planId = playback.plan_id as string
         planKey = playback.plan_attempt_key as string
-        caps = defaultCapabilities()
+        caps = Prairie.DeviceCaps.current()
         body = {
             protocol_version: 3,
             client_features: clientFeatures(),
@@ -488,7 +441,7 @@ namespace Prairie.Playback
             metered: false,
             selected_tracks: selectedTracks,
             client_capabilities: buildClientCapabilities(caps),
-            client_playback_context: buildClientPlaybackContext(caps.codecs_video)
+            client_playback_context: buildClientPlaybackContext(caps)
         }
         if playback.installation_id <> invalid and (playback.installation_id as string).len() > 0
             body.installation_id = playback.installation_id as string

@@ -90,50 +90,57 @@ namespace tests
             m.assertEqual(Prairie.Playback.qualityLadderPath(), "/api/v2/playback/quality-ladder")
         end sub
 
-        @it("declares H.264 as 8-bit only so the server transcodes Hi10P")
+        @it("sends the server what the device answered, on start and on replan")
         sub _()
-            caps = ParseJson(Prairie.Playback.buildStartBody({ fileId: 9, profileId: "p1" })).client_capabilities
-            m.assertEqual(caps.video_decode.Count(), 1)
-            m.assertEqual(caps.video_decode[0].codec, "h264")
-            m.assertEqual(caps.video_decode[0].bit_depths, [8])
-            m.assertTrue(caps.video_decode[0].hardware)
-            hevcOnly = Prairie.Playback.buildClientCapabilities({
-                codecs_video: ["HEVC"],
-                codecs_audio: ["aac"],
-                containers: ["mp4"],
-                max_resolution: "1080p",
-                hdr: false
-            })
-            m.assertInvalid(hevcOnly.video_decode)
-            upper = Prairie.Playback.buildClientCapabilities({
-                codecs_video: ["H264"],
-                codecs_audio: ["aac"],
-                containers: ["mp4"],
-                max_resolution: "1080p",
-                hdr: false
-            })
-            m.assertEqual(upper.video_decode[0].codec, "h264")
-            m.assertFalse(Prairie.Playback.hasCodec(invalid, "h264"))
-        end sub
-
-        @it("drops HEVC only when the Roku says it cannot decode it")
-        sub _()
-            m.assertEqual(Prairie.Playback.videoCodecsFor({ result: false }), ["h264"])
-            m.assertEqual(Prairie.Playback.videoCodecsFor({ result: true }), ["h264", "hevc"])
-            m.assertEqual(Prairie.Playback.videoCodecsFor({}), ["h264", "hevc"])
-            m.assertEqual(Prairie.Playback.videoCodecsFor(invalid), ["h264", "hevc"])
-        end sub
-
-        @it("lists the same video codecs in the capabilities and every delivery")
-        sub _()
-            codecs = Prairie.Playback.deviceVideoCodecs()
-            body = ParseJson(Prairie.Playback.buildStartBody({ fileId: 9, profileId: "p1" }))
-            m.assertEqual(body.client_capabilities.codecs_video, codecs)
-            deliveries = Prairie.Playback.buildClientPlaybackContext(["h264"]).deliveries
-            for each name in ["original_http", "progressive", "hls"]
-                m.assertEqual(deliveries[name].video_codecs, ["h264"])
-                m.assertEqual(body.client_playback_context.deliveries[name].video_codecs, codecs)
+            caps = Prairie.DeviceCaps.current()
+            start = ParseJson(Prairie.Playback.buildStartBody({ fileId: 9, profileId: "p1" }))
+            playback = {
+                playback_attempt_id: "a",
+                plan_id: "p",
+                plan_attempt_key: "k",
+                attempted_plan_keys: []
+            }
+            replan = ParseJson(Prairie.Playback.replanBody(playback, "quality_change", "auto", 0.0, {}))
+            for each body in [start, replan]
+                m.assertEqual(body.client_capabilities.codecs_video, caps.codecs_video)
+                m.assertEqual(body.client_capabilities.max_resolution, caps.max_resolution)
+                m.assertEqual(body.client_capabilities.video_decode, caps.video_decode)
+                m.assertEqual(body.client_playback_context.output.hdr_details, caps.hdr_details)
             end for
+        end sub
+
+        @it("claims only what the device can do, everywhere it is claimed")
+        sub _()
+            caps = {
+                codecs_video: ["h264", "hevc", "vp9"],
+                hls_codecs_video: ["h264", "hevc"],
+                video_decode: [{ codec: "h264", bit_depths: [8] }],
+                codecs_audio: ["aac", "flac"],
+                hls_codecs_audio: ["aac"],
+                audio_channels: { aac: 2, flac: 6 },
+                hls_audio_channels: { aac: 2 },
+                containers: ["mkv"],
+                max_resolution: "1080p",
+                hdr: false,
+                hdr_details: { hdr10: false, hdr10_plus: false, hlg: false, dolby_vision_profiles: [] }
+            }
+            claimed = Prairie.Playback.buildClientCapabilities(caps)
+            m.assertFalse(claimed.hdr)
+            m.assertFalse(claimed.hdr_details.hdr10)
+            m.assertEqual(claimed.max_resolution, "1080p")
+            m.assertEqual(claimed.video_decode, caps.video_decode)
+            context = Prairie.Playback.buildClientPlaybackContext(caps)
+            m.assertFalse(context.output.hdr_details.hdr10)
+            original = context.deliveries.original_http
+            m.assertEqual(original.video_codecs, ["h264", "hevc", "vp9"])
+            m.assertEqual(original.audio_decode_codecs, ["aac", "flac"])
+            m.assertEqual(original.max_channels, 6)
+            m.assertEqual(original.max_channels_by_codec, { aac: 2, flac: 6 })
+            hls = context.deliveries.hls
+            m.assertEqual(hls.video_codecs, ["h264", "hevc"])
+            m.assertEqual(hls.audio_decode_codecs, ["aac"])
+            m.assertEqual(hls.max_channels, 2)
+            m.assertEqual(hls.max_channels_by_codec, { aac: 2 })
         end sub
 
         @describe("stream helpers")
