@@ -83,21 +83,6 @@ namespace Prairie.Playback
         return sessionPath(sessionId) + "/replan"
     end function
 
-    ' Legacy v1 routes, used only by a session that came from the
-    ' /api/v1/playback/start fallback (servers without v2 playback).
-    ' v2 has no transcode/start or audio PATCH.
-    function legacyTranscodeStartPath() as string
-        return "/api/v1/playback/transcode/start"
-    end function
-
-    function legacyAudioPath(sessionId as string) as string
-        return "/api/v1/playback/" + sessionId.encodeUriComponent() + "/audio"
-    end function
-
-    function legacyReplanPath(sessionId as string) as string
-        return "/api/v1/playback/" + sessionId.encodeUriComponent() + "/replan"
-    end function
-
     function installationIdFromCapabilities(data as dynamic) as string
         if data = invalid or type(data) <> "roAssociativeArray" or data.installation_id = invalid
             return ""
@@ -122,22 +107,30 @@ namespace Prairie.Playback
         return LCase(CreateObject("roDeviceInfo").GetRandomUUID())
     end function
 
+    ' HD-only Rokus have no HEVC decoder. The player cannot recover from a file
+    ' it cannot decode, so tell the server and let it send H.264 instead.
+    function deviceVideoCodecs() as object
+        return videoCodecsFor(CreateObject("roDeviceInfo").CanDecodeVideo({ codec: "hevc" }))
+    end function
+
+    ' hevcAnswer is CanDecodeVideo's reply. Only a clear "no" drops HEVC.
+    function videoCodecsFor(hevcAnswer as dynamic) as object
+        if type(hevcAnswer) = "roAssociativeArray" and hevcAnswer.result <> invalid
+            if hevcAnswer.result = false
+                return ["h264"]
+            end if
+        end if
+        return ["h264", "hevc"]
+    end function
+
     function defaultCapabilities() as object
         return {
-            codecs_video: ["h264", "hevc"],
+            codecs_video: deviceVideoCodecs(),
             codecs_audio: ["aac", "ac3", "eac3", "mp3"],
             containers: ["mp4", "mpegts", "hls", "mkv"],
             max_resolution: "2160p",
             hdr: true
         }
-    end function
-
-    function needsHlsBootstrap(playMethod as dynamic) as boolean
-        if playMethod = invalid
-            return false
-        end if
-        method = LCase((playMethod as string).trim())
-        return method = "remux" or method = "transcode"
     end function
 
     ' The three hls_*_renditions features have the server list every embedded
@@ -167,7 +160,7 @@ namespace Prairie.Playback
             progress_persistence: "server",
             metered: false,
             client_capabilities: buildClientCapabilities(caps),
-            client_playback_context: buildClientPlaybackContext()
+            client_playback_context: buildClientPlaybackContext(caps.codecs_video)
         }
         if input.installationId <> invalid and (input.installationId as string).len() > 0
             body.installation_id = input.installationId as string
@@ -236,7 +229,7 @@ namespace Prairie.Playback
         return false
     end function
 
-    function buildClientPlaybackContext() as object
+    function buildClientPlaybackContext(videoCodecs as object) as object
         appInfo = CreateObject("roAppInfo")
         version = "1.0.0"
         if appInfo <> invalid and appInfo.GetVersion() <> invalid
@@ -264,7 +257,7 @@ namespace Prairie.Playback
                     enabled: true,
                     supported_on_device: true,
                     containers: ["mp4", "mpegts", "hls", "mkv"],
-                    video_codecs: ["h264", "hevc"],
+                    video_codecs: videoCodecs,
                     audio_decode_codecs: ["aac", "ac3", "eac3", "mp3"],
                     audio_passthrough_codecs: [],
                     max_channels: 6,
@@ -279,7 +272,7 @@ namespace Prairie.Playback
                     enabled: false,
                     supported_on_device: false,
                     containers: ["mp4", "mpegts", "hls", "mkv"],
-                    video_codecs: ["h264", "hevc"],
+                    video_codecs: videoCodecs,
                     audio_decode_codecs: ["aac", "ac3", "eac3", "mp3"],
                     audio_passthrough_codecs: [],
                     max_channels: 6,
@@ -292,7 +285,7 @@ namespace Prairie.Playback
                     enabled: true,
                     supported_on_device: true,
                     containers: ["hls"],
-                    video_codecs: ["h264", "hevc"],
+                    video_codecs: videoCodecs,
                     audio_decode_codecs: ["aac", "ac3", "eac3", "mp3"],
                     audio_passthrough_codecs: [],
                     max_channels: 6,
@@ -405,7 +398,6 @@ namespace Prairie.Playback
                 video_codec: videoCodec,
                 audio_codec: audioCodec
             },
-            is_protocol_v3: true,
             playback_attempt_id: data.playback_attempt_id,
             plan_id: plan.plan_id,
             plan_attempt_key: plan.plan_attempt_key,
@@ -472,17 +464,14 @@ namespace Prairie.Playback
         if selected <> invalid and selected.index <> invalid and (selected.index as integer) = audioTrackIndex
             return { id: selected.id as string, index: audioTrackIndex }
         end if
-        fileId = ""
-        if playback.media_file_id <> invalid
-            fileId = (playback.media_file_id as integer).toStr()
-        end if
-        return { id: "file:" + fileId + ":audio:" + audioTrackIndex.toStr(), index: audioTrackIndex }
+        return { id: "file:" + fileIdText(playback.media_file_id) + ":audio:" + audioTrackIndex.toStr(), index: audioTrackIndex }
     end function
 
     function replanBody(playback as object, operation as string, qualityPreference as string, positionSeconds as float, selectedTracks as object) as string
         attemptId = playback.playback_attempt_id as string
         planId = playback.plan_id as string
         planKey = playback.plan_attempt_key as string
+        caps = defaultCapabilities()
         body = {
             protocol_version: 3,
             client_features: clientFeatures(),
@@ -498,8 +487,8 @@ namespace Prairie.Playback
             position_seconds: positionSeconds,
             metered: false,
             selected_tracks: selectedTracks,
-            client_capabilities: buildClientCapabilities(defaultCapabilities()),
-            client_playback_context: buildClientPlaybackContext()
+            client_capabilities: buildClientCapabilities(caps),
+            client_playback_context: buildClientPlaybackContext(caps.codecs_video)
         }
         if playback.installation_id <> invalid and (playback.installation_id as string).len() > 0
             body.installation_id = playback.installation_id as string
@@ -544,74 +533,6 @@ namespace Prairie.Playback
         return nextPlayback
     end function
 
-    function buildTranscodeStartBody(input as object) as string
-        playMethod = ""
-        if input.playMethod <> invalid
-            playMethod = LCase((input.playMethod as string).trim())
-        end if
-        isRemux = playMethod = "remux"
-        seekSeconds = 0
-        if input.seekSeconds <> invalid
-            seekSeconds = input.seekSeconds
-        end if
-
-        ' Explicit quality targets from the picker / Auto ladder.
-        hasTargets = false
-        targetResolution = ""
-        targetBitrate = 0
-        copyVideo = false
-        if input.targetResolution <> invalid
-            hasTargets = true
-            targetResolution = input.targetResolution as string
-        end if
-        if input.targetBitrateKbps <> invalid
-            hasTargets = true
-            targetBitrate = input.targetBitrateKbps as integer
-        end if
-        if input.copyVideo = true
-            hasTargets = true
-            copyVideo = true
-        end if
-
-        body = {
-            session_id: input.sessionId as string,
-            seek_seconds: seekSeconds,
-            target_resolution: "",
-            target_codec_video: "copy",
-            target_codec_audio: "copy",
-            target_bitrate_kbps: 0,
-            segment_duration: 2,
-            subtitle_track_index: -1,
-            subtitle_burn_in: false
-        }
-
-        if hasTargets
-            if copyVideo
-                body.target_resolution = ""
-                body.target_codec_video = "copy"
-                body.target_codec_audio = "aac"
-                body.target_bitrate_kbps = 0
-            else
-                body.target_resolution = targetResolution
-                body.target_codec_video = "h264"
-                body.target_codec_audio = "aac"
-                body.target_bitrate_kbps = targetBitrate
-            end if
-        else if isRemux
-            ' Default remux bootstrap: codec copy.
-            body.target_codec_video = "copy"
-            body.target_codec_audio = "copy"
-            body.target_bitrate_kbps = 0
-        else
-            ' Legacy fallback when no ladder targets were supplied.
-            body.target_resolution = "1080p"
-            body.target_codec_video = "h264"
-            body.target_codec_audio = "aac"
-            body.target_bitrate_kbps = 6000
-        end if
-        return FormatJson(body)
-    end function
-
     function buildProgressBody(installationId as string, sequence as integer, position as float, isPaused as boolean) as string
         return FormatJson({
             installation_id: installationId,
@@ -636,67 +557,12 @@ namespace Prairie.Playback
         return FormatJson(body)
     end function
 
-    function buildAudioBody(audioTrackIndex as integer, position as float) as string
-        return FormatJson({
-            audio_track_index: audioTrackIndex,
-            position: position
-        })
-    end function
-
     function resolveStreamUrl(serverUrl as string, playback as object, accessToken as string) as string
         stream = ""
-        if playback <> invalid
-            ' Prefer HLS manifest from transcode/start when present.
-            if playback.manifest_url <> invalid and (playback.manifest_url as string).len() > 0
-                stream = playback.manifest_url as string
-            else if playback.stream_url <> invalid
-                stream = playback.stream_url as string
-            end if
+        if playback <> invalid and playback.stream_url <> invalid
+            stream = playback.stream_url as string
         end if
         return Prairie.Url.buildStreamUrl(serverUrl, stream, accessToken, invalid)
-    end function
-
-    function applyTranscodeResponse(playback as object, transcode as object) as object
-        if playback = invalid or transcode = invalid
-            return playback
-        end if
-        nextPlayback = {}
-        for each key in playback
-            nextPlayback[key] = playback[key]
-        end for
-        if transcode.session_id <> invalid
-            nextPlayback.session_id = transcode.session_id
-        end if
-        if transcode.manifest_url <> invalid
-            nextPlayback.stream_url = transcode.manifest_url
-            nextPlayback.manifest_url = transcode.manifest_url
-        end if
-        if transcode.duration_seconds <> invalid
-            nextPlayback.duration_seconds = transcode.duration_seconds
-        end if
-        if transcode.player_start_seconds <> invalid
-            nextPlayback.position = transcode.player_start_seconds
-            nextPlayback.player_start_seconds = transcode.player_start_seconds
-        end if
-        canSeek = false
-        if transcode.can_seek_anywhere = true
-            canSeek = true
-        end if
-        if canSeek
-            nextPlayback.play_method = "transcode"
-        else
-            nextPlayback.play_method = "remux"
-        end if
-        info = {}
-        if playback.playback_info <> invalid
-            for each key in playback.playback_info
-                info[key] = playback.playback_info[key]
-            end for
-        end if
-        info.stream_type = "hls"
-        info.can_seek_anywhere = canSeek
-        nextPlayback.playback_info = info
-        return nextPlayback
     end function
 
     ' Roku streamFormat for a progressive file's container, or "".
@@ -720,6 +586,10 @@ namespace Prairie.Playback
         if type(data) <> "roAssociativeArray"
             return ""
         end if
+        terminalReason = terminalText(data, "reason")
+        if terminalReason.len() > 0
+            return terminalReason
+        end if
         plan = data.playback_plan
         if type(plan) <> "roAssociativeArray"
             plan = {}
@@ -738,17 +608,52 @@ namespace Prairie.Playback
         return ""
     end function
 
-    ' The player's error line for a start with nothing to play.
-    ' adaptation_unavailable: the file needs remux/transcode, which a forced
-    ' Direct Play rules out.
-    function startFailureMessage(reason as string) as string
-        if reason = "adaptation_unavailable"
+    ' The server refuses a start or a replan with a 2xx whose `terminal` says
+    ' why: `reason` is a code, `message` is written for the viewer.
+    function terminalText(data as dynamic, key as string) as string
+        if type(data) <> "roAssociativeArray" or type(data.terminal) <> "roAssociativeArray"
+            return ""
+        end if
+        value = data.terminal[key]
+        if value = invalid or type(value) = "roAssociativeArray" or type(value) = "roArray"
+            return ""
+        end if
+        return (value.toStr()).trim()
+    end function
+
+    ' What to tell the viewer when a 2xx start or replan has no stream.
+    ' `forcedMethod` is the Force play method setting (invalid when automatic).
+    function startFailureMessage(data as dynamic, forcedMethod as dynamic) as string
+        reason = startFailureReason(data)
+        needsConversion = reason = "adaptation_unavailable" or reason = "adaptation_exhausted" or reason = "client_hls_unsupported"
+        if needsConversion and forcedMethod <> invalid and forcedMethod = "direct"
             return "This title can't play directly on this TV. Turn off Force direct play in Settings."
+        end if
+        message = terminalText(data, "message")
+        if message.len() > 0
+            return message
         end if
         if reason.len() > 0
             return "Playback failed to start: " + reason
         end if
         return "Playback failed to start"
+    end function
+
+    ' What a refused playback request means, or "" when the status alone does
+    ' not say. A start 404 is a missing title; a replan 404 or 410 is a session
+    ' the server has ended. Any other 404/405/410 is a missing route.
+    function requestFailureMessage(pending as string, status as integer) as string
+        if status <> 404 and status <> 405 and status <> 410
+            return ""
+        end if
+        if pending = "playbackStart" and status = 404
+            return "This title isn't available on this server"
+        end if
+        isReplan = pending = "playbackReplan" or pending = "seekReplan" or pending = "audioReplan"
+        if isReplan and status <> 405
+            return "This playback session has ended. Go back and play the title again."
+        end if
+        return "This server needs an update before it can play to this app"
     end function
 
     function detectStreamFormat(playback as object) as string
@@ -776,9 +681,7 @@ namespace Prairie.Playback
             return format
         end if
         url = ""
-        if playback.manifest_url <> invalid and (playback.manifest_url as string).len() > 0
-            url = LCase(playback.manifest_url as string)
-        else if playback.stream_url <> invalid
+        if playback.stream_url <> invalid
             url = LCase(playback.stream_url as string)
         end if
         if url.instr(".m3u8") >= 0 or url.instr("hls") >= 0
