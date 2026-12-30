@@ -282,8 +282,9 @@ end sub
 
 ' Marks the letter that the grid's card files under.
 sub paintRailLetter()
-    if m.rail.visible
-        m.rail.currentLetter = Prairie.LetterIndex.letterAt(m.top.letterIndex, m.top.listStart + m.top.focusedIndex)
+    positions = m.top.positions
+    if m.rail.visible and positions <> invalid and m.top.focusedIndex >= 0 and m.top.focusedIndex < positions.count()
+        m.rail.currentLetter = Prairie.LetterIndex.letterAt(m.top.letterIndex, positions[m.top.focusedIndex])
     end if
 end sub
 

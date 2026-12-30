@@ -19,7 +19,9 @@
   is set (LetterIndex.bs). A letter fires jumpRequested with its position; the
   list may then start at listStart instead of 0, and Up from its first row
   fires previousRequested for the rows before it. placeIndex, set before
-  items, is the card to focus when those items arrive.
+  items, is the card to focus when those items arrive. positions, also set
+  before items, is each card's place in the whole list: hidden titles leave
+  gaps.
 -->
 <component name="CatalogBrowseScreen" extends="Group">
     <interface>
@@ -44,6 +46,7 @@
         <field id="playRequested" type="assocarray" alwaysNotify="true" />
         <field id="letterIndex" type="assocarray" />
         <field id="listStart" type="integer" value="0" />
+        <field id="positions" type="array" />
         <field id="placeIndex" type="integer" value="-1" />
         <field id="focusedIndex" type="integer" value="0" />
         <field id="selectedIndex" type="integer" value="-1" />

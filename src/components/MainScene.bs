@@ -60,6 +60,8 @@ sub init()
     m.catalogItems = []
     m.catalogStart = 0
     m.catalogRead = 0
+    ' The list position of each item in catalogItems: hidden titles leave gaps.
+    m.catalogPositions = []
     m.catalogWindow = invalid
     m.libraryPlace = invalid
     m.letterKey = ""
@@ -1943,11 +1945,8 @@ sub onCatalogJump()
         return
     end if
     position = m.screen.jumpRequested
-    ' With hidden titles in the list, a card's place no longer tells its
-    ' position.
-    allShown = m.catalogItems.count() = m.catalogRead - m.catalogStart
-    if allShown and position >= m.catalogStart and position < m.catalogRead
-        m.screen.callFunc("focusItem", position - m.catalogStart)
+    if m.catalogPositions.count() > 0 and position >= m.catalogStart and position < m.catalogRead
+        m.screen.callFunc("focusItem", Prairie.LetterIndex.cardAt(m.catalogPositions, position))
     else
         jumpCatalogTo(position)
     end if
@@ -2647,13 +2646,13 @@ sub onCatalogItemSelected()
         return
     end if
     m.detailChain = invalid
-    if m.route = "library"
+    if m.route = "library" and m.screen.selectedIndex >= 0 and m.screen.selectedIndex < m.catalogPositions.count()
         m.libraryPlace = {
             libraryId: m.browseLibrary.id,
             sortKey: m.screen.sortKey,
             sortOrder: m.screen.sortOrder,
             typeFilter: m.screen.typeFilter,
-            index: m.catalogStart + m.screen.selectedIndex
+            index: m.catalogPositions[m.screen.selectedIndex]
         }
     end if
     showItemDetail(contentId)
@@ -3033,6 +3032,9 @@ sub applyPreviousCatalogPage(page as object)
     items.append(m.catalogItems)
     m.catalogItems = items
     m.catalogStart = m.catalogWindow.offset
+    positions = Prairie.LetterIndex.shifted(page.positions, m.catalogStart)
+    positions.append(m.catalogPositions)
+    m.catalogPositions = positions
     place = added + m.screen.focusedIndex
     if m.screen.focusedIndex < 7
         ' Still on the row that Up came from.
@@ -3042,6 +3044,7 @@ sub applyPreviousCatalogPage(page as object)
         place = 0
     end if
     m.screen.listStart = m.catalogStart
+    m.screen.positions = m.catalogPositions
     m.screen.placeIndex = place
     m.screen.items = m.catalogItems
     m.screen.busy = false
@@ -3059,21 +3062,27 @@ sub applyCatalogPage(page as object, pending as string)
         m.catalogStart = 0
         if pending = "catalogJump"
             m.catalogStart = m.catalogWindow.start
-            m.screen.placeIndex = m.catalogWindow.focus
         end if
         m.screen.listStart = m.catalogStart
     end if
     if append
+        m.catalogPositions.append(Prairie.LetterIndex.shifted(page.positions, m.catalogRead))
         m.catalogRead = m.catalogRead + page.read
         for each item in page.items
             m.catalogItems.push(item)
         end for
     else
         m.catalogItems = page.items
+        m.catalogPositions = page.positions
         m.catalogRead = page.read
         if pending = "catalogJump"
+            m.catalogPositions = Prairie.LetterIndex.shifted(page.positions, m.catalogStart)
             m.catalogRead = m.catalogStart + page.read
+            m.screen.placeIndex = Prairie.LetterIndex.cardAt(m.catalogPositions, m.catalogStart + m.catalogWindow.focus)
         end if
+    end if
+    if m.route = "library"
+        m.screen.positions = m.catalogPositions
     end if
     m.catalogHasMore = false
     if page.has_more = true

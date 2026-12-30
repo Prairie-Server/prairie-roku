@@ -119,6 +119,18 @@ namespace tests
             m.assertEqual(Prairie.LetterIndex.jumpWindow(-1, 7, 48).focus, 0)
         end sub
 
+        @it("finds the card for a position when hidden titles leave gaps")
+        sub _()
+            positions = Prairie.LetterIndex.shifted([0, 2, 3], 49)
+            m.assertEqual(positions.count(), 3)
+            m.assertEqual(positions[1], 51)
+            m.assertEqual(Prairie.LetterIndex.cardAt(positions, 49), 0)
+            m.assertEqual(Prairie.LetterIndex.cardAt(positions, 50), 1)
+            m.assertEqual(Prairie.LetterIndex.cardAt(positions, 52), 2)
+            m.assertEqual(Prairie.LetterIndex.cardAt(positions, 90), 2)
+            m.assertEqual(Prairie.LetterIndex.cardAt([], 5), -1)
+        end sub
+
         @it("reads whole rows back to the top")
         sub _()
             window = Prairie.LetterIndex.previousWindow(98, 7, 7)

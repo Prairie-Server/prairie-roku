@@ -126,6 +126,27 @@ namespace Prairie.LetterIndex
         return { start: position - focus, focus: focus }
     end function
 
+    ' The card that shows a position, given the position of each card: the next
+    ' card when that title is hidden, the last one past the end, -1 when there
+    ' are no cards.
+    function cardAt(positions as object, position as integer) as integer
+        for i = 0 to positions.count() - 1
+            if positions[i] >= position
+                return i
+            end if
+        end for
+        return positions.count() - 1
+    end function
+
+    ' positions, each moved on by offset.
+    function shifted(positions as object, offset as integer) as object
+        moved = []
+        for each position in positions
+            moved.push(position + offset)
+        end for
+        return moved
+    end function
+
     ' The rows before a list that starts at `start`: { offset, limit }.
     function previousWindow(start as integer, columns as integer, rows as integer) as object
         offset = start - columns * rows

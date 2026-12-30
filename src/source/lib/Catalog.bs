@@ -274,10 +274,11 @@ namespace Prairie.Catalog
 
     ' Normalize a catalog page for browse / search / collection grids. read
     ' is how many titles the server sent, hidden ones too: the next page
-    ' starts after them.
+    ' starts after them. positions holds each kept item's place among them.
     function pageFromResponse(data as dynamic) as object
         page = {
             items: [],
+            positions: [],
             read: 0,
             has_more: false,
             snapshot: "",
@@ -287,7 +288,13 @@ namespace Prairie.Catalog
             return page
         end if
         page.items = itemsFromResponse(data)
-        page.read = arrayFromResponse(data, "items").count()
+        sent = arrayFromResponse(data, "items")
+        page.read = sent.count()
+        for i = 0 to sent.count() - 1
+            if not isEbook(sent[i])
+                page.positions.push(i)
+            end if
+        end for
         if type(data) <> "roAssociativeArray"
             return page
         end if
