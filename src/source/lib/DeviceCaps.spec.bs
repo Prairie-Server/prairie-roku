@@ -64,7 +64,7 @@ namespace tests
             mode: "2160p60",
             output: "5.1 surround",
             display: { Hdr10: true, Hdr10Plus: true, HLG: true, DolbyVision: true },
-            video: ["hevc|main|5.1|", "hevc|main 10|5.1|", "vp9|||mkv", "vp9|profile 0|5.1|", "vp9|profile 2|5.0|"],
+            video: ["hevc|main|5.1|", "hevc|main 10|5.1|", "vp9|||mkv", "vp9|profile 0|5.1|mkv", "vp9|profile 2|5.0|mkv"],
             audio: ["aac|6|", "aac|2|", "ac3|2|", "eac3|8|", "mp3|2|", "flac|6|mkv", "dts|6|mkv"]
         })
     end function
@@ -169,7 +169,7 @@ namespace tests
 
         @it("keeps VP9 out when it does not play from MKV")
         sub _()
-            device = tests.fakeRoku({ video: ["vp9|profile 0|4.1|"] })
+            device = tests.fakeRoku({ video: ["vp9|profile 0|4.1|mkv"] })
             m.assertEqual(Prairie.DeviceCaps.detect(device, tests.fakeHdmi(true)).codecs_video, ["h264"])
         end sub
 
@@ -195,13 +195,41 @@ namespace tests
         @it("claims the other container only when it plays every codec claimed")
         sub _()
             same = ["flac|6|mkv", "flac|6|mp4"]
-            vp9 = ["vp9|||mkv", "vp9|||mp4"]
+            mkvVp9 = ["vp9|||mkv", "vp9|profile 0|4.1|mkv"]
+            vp9 = ["vp9|||mp4", "vp9|profile 0|4.1|mp4"]
+            vp9.append(mkvVp9)
             both = tests.fakeRoku({ audio: same, video: vp9 })
             m.assertEqual(Prairie.DeviceCaps.detect(both, invalid, "mkv").containers, ["mkv", "hls", "mp4"])
             fewer = tests.fakeRoku({ audio: ["flac|6|mkv", "flac|2|mp4"], video: vp9 })
             m.assertEqual(Prairie.DeviceCaps.detect(fewer, invalid, "mkv").containers, ["mkv", "hls"])
-            noVp9 = tests.fakeRoku({ audio: same, video: ["vp9|||mkv"] })
+            noVp9 = tests.fakeRoku({ audio: same, video: mkvVp9 })
             m.assertEqual(Prairie.DeviceCaps.detect(noVp9, invalid, "mkv").containers, ["mkv", "hls"])
+        end sub
+
+        @it("claims 10-bit VP9 only for the container that plays it")
+        sub _()
+            device = tests.fakeRoku({
+                mode: "2160p60",
+                video: ["vp9|||mp4", "vp9|||mkv", "vp9|profile 0|5.1|mp4", "vp9|profile 0|5.1|mkv", "vp9|profile 2|5.0|mkv"]
+            })
+            mp4 = Prairie.DeviceCaps.detect(device, tests.fakeHdmi(true), "mp4")
+            m.assertEqual(mp4.video_decode.Count(), 2)
+            m.assertEqual(mp4.video_decode[1].codec, "vp9")
+            m.assertEqual(mp4.video_decode[1].bit_depths, [8])
+            m.assertEqual(mp4.containers, ["mp4", "hls", "mkv"])
+            mkv = Prairie.DeviceCaps.detect(device, tests.fakeHdmi(true), "mkv")
+            m.assertEqual(mkv.video_decode.Count(), 3)
+            m.assertEqual(mkv.video_decode[2].bit_depths, [10])
+            m.assertEqual(mkv.containers, ["mkv", "hls"])
+        end sub
+
+        @it("keeps the other container out when it plays VP9 only in a smaller size")
+        sub _()
+            device = tests.fakeRoku({
+                mode: "2160p60",
+                video: ["vp9|||mp4", "vp9|||mkv", "vp9|profile 0|4.1|mp4", "vp9|profile 0|5.1|mkv"]
+            })
+            m.assertEqual(Prairie.DeviceCaps.detect(device, tests.fakeHdmi(true), "mkv").containers, ["mkv", "hls"])
         end sub
 
         @describe("audio")
