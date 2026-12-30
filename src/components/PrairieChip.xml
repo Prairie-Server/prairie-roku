@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!--
+  A selectable label, as on Tizen/webOS at 1.5x, in two looks:
+
+  - "section": a settings sidebar entry (settings_screen.dart _SectionButton):
+               18 px corners, 21 px padding, Sora 24. Focused, the focus fill
+               with an ink (85%) 4.5 px border; selected, amber 14% with an
+               amber (45%) border and amberBright text; idle, transparent.
+  - "tab":     a Live TV tab pill (live_tv_screen.dart _LiveTvTabPill): a
+               stadium, 30 / 15 px padding, Sora 21. Focused, the focus fill
+               with an ink (85%) border; active, amber with dark text; idle,
+               bgElevated 72%.
+
+  Set `width` for a fixed width (0 sizes to the label); read `width` and
+  `height` back. It takes focus itself; the screen handles OK.
+-->
+<component name="PrairieChip" extends="Group">
+    <interface>
+        <field id="text" type="string" value="" onChange="layout" />
+        <field id="look" type="string" value="section" onChange="layout" />
+        <field id="active" type="boolean" value="false" onChange="paint" />
+        <field id="fixedWidth" type="float" value="0" onChange="layout" />
+        <field id="width" type="float" value="0" />
+        <field id="height" type="float" value="0" />
+    </interface>
+    <script type="text/brightscript" uri="PrairieChip.bs" />
+    <script type="text/brightscript" uri="pkg:/components/Fonts.bs" />
+    <children>
+        <Poster id="fill" />
+        <Poster id="hairline" />
+        <Poster id="edge" />
+        <Label id="label" vertAlign="center" />
+    </children>
+</component>

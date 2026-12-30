@@ -1,0 +1,235 @@
+' MainScene's player extras, as on Tizen/webOS (player_screen.dart):
+' audio track picks, the series neighbourhood for previous / next / Up Next,
+' the autoplay settings, and carrying the viewer's subtitle pick and sleep
+' timer to the next episode. Extra reads run on side requests (their own
+' one-off HttpTasks) so they never collide with the playback chain on
+' m.httpTask.
+import "pkg:/source/lib/ApiClient.bs"
+import "pkg:/source/lib/Catalog.bs"
+import "pkg:/source/lib/Watch.bs"
+import "pkg:/source/lib/Playback.bs"
+import "pkg:/source/lib/EpisodeNav.bs"
+import "pkg:/source/lib/UpNext.bs"
+
+' Called by showPlayer once the new player is on screen.
+sub startPlayerExtras()
+    m.episodePrevious = invalid
+    m.episodeNext = invalid
+    m.episodeNavContext = invalid
+    m.episodeNavLists = []
+    m.episodeNavWaiting = 0
+    if m.session = invalid or m.playLaunch = invalid
+        return
+    end if
+    startSideRequest("playerSettings", sideGet(Prairie.UpNext.settingsPath()))
+    context = Prairie.EpisodeNav.launchContext(m.playLaunch.watch, m.playLaunch.contentId)
+    if context = invalid
+        return
+    end if
+    m.episodeNavContext = context
+    startSideRequest("seriesSeasons", sideGet(Prairie.Catalog.seasonsPath(context.seriesId)))
+end sub
+
+' v2 lists only whether a file has seek previews; read them on the side.
+sub requestPlayerTrickplay(version as object)
+    print "[player] seek previews available "; version.trickplay_available
+    if version.trickplay_available <> true or version.file_id = invalid
+        return
+    end if
+    contentId = m.playLaunch.watch.content_id
+    if contentId = invalid
+        contentId = m.playLaunch.contentId
+    end if
+    if contentId = invalid
+        return
+    end if
+    startSideRequest("playerTrickplay", sideGet(Prairie.Trickplay.watchPath(contentId as string, version.file_id.toStr())))
+end sub
+
+sub applyPlayerTrickplayResponse(response as object)
+    if not playerOnScreen() or response.ok <> true
+        return
+    end if
+    trickplay = Prairie.Trickplay.fromResponse(response.data)
+    if trickplay <> invalid
+        print "[player] seek previews "; trickplay.thumbnail_count; " in "; trickplay.sheets.count(); " sheets"
+    end if
+    setPlayerTrickplay(m.screen, trickplay, invalid)
+end sub
+
+function playerOnScreen() as boolean
+    return m.route = "player" and m.screen <> invalid and m.screen.hasField("episodeRequested")
+end function
+
+' Up Next's settings; a failed read keeps the defaults (autoplay on).
+sub applyPlayerSettings(response as object)
+    if not playerOnScreen()
+        return
+    end if
+    data = invalid
+    if response.ok = true
+        data = response.data
+    end if
+    settings = Prairie.UpNext.settingsFromResponse(data)
+    m.screen.autoPlayNext = settings.autoPlayNext
+    m.screen.autoPlayNextPreview = settings.autoPlayNextPreview
+    m.screen.upNextReady = true
+end sub
+
+' The series' seasons: read the current one and its regular neighbours.
+sub applySeriesSeasons(response as object)
+    context = m.episodeNavContext
+    if not playerOnScreen() or context = invalid
+        return
+    end if
+    seasons = []
+    if response.ok = true
+        seasons = Prairie.Catalog.seasonsFromResponse(response.data)
+    end if
+    numbers = Prairie.EpisodeNav.seasonsToLoad(seasons, context.seasonNumber)
+    m.episodeNavLists = []
+    m.episodeNavWaiting = numbers.count()
+    for each number in numbers
+        path = Prairie.Catalog.episodesPath(context.seriesId, number)
+        startSideRequest("seriesEpisodes:" + number.toStr(), sideGet(path))
+    end for
+end sub
+
+sub applySeriesEpisodes(seasonText as string, response as object)
+    context = m.episodeNavContext
+    if not playerOnScreen() or context = invalid or m.episodeNavWaiting <= 0
+        return
+    end if
+    episodes = []
+    if response.ok = true
+        episodes = Prairie.Catalog.episodesFromResponse(response.data)
+    end if
+    m.episodeNavLists.push({ season: seasonText.toInt(), episodes: episodes })
+    m.episodeNavWaiting = m.episodeNavWaiting - 1
+    if m.episodeNavWaiting > 0
+        return
+    end if
+    refs = Prairie.EpisodeNav.episodeRefs(m.episodeNavLists)
+    m.episodePrevious = Prairie.EpisodeNav.neighbor(refs, context.contentId, -1)
+    m.episodeNext = Prairie.EpisodeNav.neighbor(refs, context.contentId, 1)
+    m.screen.hasPrevious = m.episodePrevious <> invalid
+    if m.episodeNext <> invalid
+        m.screen.nextEpisodeTitle = m.episodeNext.title
+        m.screen.nextEpisodeCode = Prairie.EpisodeNav.episodeCode(m.episodeNext)
+        m.screen.hasNext = true
+    else
+        m.screen.hasNext = false
+    end if
+end sub
+
+' Previous / next resume where the viewer left that episode; Up Next and
+' autoplay start it from 0:00. The current episode keeps playing until its
+' watch details arrive.
+sub onPlayerEpisodeRequested()
+    if not playerOnScreen()
+        return
+    end if
+    kind = m.screen.episodeRequested
+    target = m.episodeNext
+    if kind = "previous"
+        target = m.episodePrevious
+    end if
+    if target = invalid or m.session = invalid
+        m.screen.episodeFailed = "Could not load that episode"
+        return
+    end if
+    m.episodeSwitch = { contentId: target.contentId, title: target.title, fromStart: kind = "upnext" }
+    m.screen.busy = true
+    m.screen.errorText = ""
+    ' Its own task: the playback chain on m.httpTask (quality step-downs,
+    ' audio replans) would otherwise replace this read and drop its answer.
+    startSideRequest("playerEpisodeWatch", sideGet(Prairie.Watch.watchPath(target.contentId)), false)
+end sub
+
+sub applyEpisodeWatchResponse(response as object)
+    if response.ok = true
+        applyEpisodeWatch(response.data)
+    else
+        applyEpisodeWatch(invalid)
+    end if
+end sub
+
+' The neighbour's watch details: stop this episode, then play that one.
+' Back from the new player still returns where the first launch would.
+' A failure leaves this episode playing and the buttons usable again.
+sub applyEpisodeWatch(watch as dynamic)
+    request = m.episodeSwitch
+    m.episodeSwitch = invalid
+    if request = invalid or not playerOnScreen()
+        return
+    end if
+    if type(watch) <> "roAssociativeArray"
+        m.screen.episodeFailed = "Could not load that episode"
+        return
+    end if
+    if watch.versions = invalid
+        watch.versions = []
+    end if
+    fileId = Prairie.Watch.selectPlaybackFileId(watch)
+    if fileId = invalid
+        m.screen.episodeFailed = "No playable file for that episode"
+        return
+    end if
+    title = request.title as string
+    if type(watch.title) = "roString" or type(watch.title) = "String"
+        if (watch.title as string).len() > 0
+            title = watch.title as string
+        end if
+    end if
+    startAt = invalid
+    if request.fromStart = true
+        startAt = 0
+    else
+        startAt = Prairie.Playback.resumeSeconds(watch)
+    end if
+    m.playerCarry = {
+        subtitleLanguage: m.screen.subtitleLanguage,
+        sleepDeadline: m.screen.sleepDeadline
+    }
+    ' Final sample and stop first, so the two sessions never overlap.
+    m.screen.callFunc("stopPlayback")
+    reportPlayerProgress(true)
+    stopPlaybackSessionAsync()
+    m.playbackSession = invalid
+    showPlayer({
+        fileId: fileId,
+        title: title,
+        contentId: request.contentId,
+        startPosition: startAt,
+        watch: watch
+    })
+end sub
+
+' The playing version's audio tracks as picker labels, and the current one.
+sub paintPlayerAudio()
+    if not playerOnScreen()
+        return
+    end if
+    labels = []
+    version = activeWatchVersion()
+    if version <> invalid and type(version.audio_tracks) = "roArray"
+        tracks = version.audio_tracks
+        for i = 0 to tracks.count() - 1
+            track = tracks[i]
+            if type(track) = "roAssociativeArray"
+                labels.push(Prairie.Watch.formatAudioLabel(track, i))
+            else
+                labels.push("Audio " + (i + 1).toStr())
+            end if
+        end for
+    end if
+    m.screen.audioTracks = labels
+    m.screen.audioTrackIndex = m.audioTrackIndex
+end sub
+
+sub onPlayerAudioRequested()
+    if not playerOnScreen()
+        return
+    end if
+    selectAudioTrack(m.screen.audioTrackRequested)
+end sub

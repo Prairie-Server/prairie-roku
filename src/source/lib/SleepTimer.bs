@@ -1,0 +1,54 @@
+namespace Prairie.SleepTimer
+
+    ' The player's sleep timer, as on Tizen/webOS (player/sleep_timer.dart):
+    ' a wall-clock deadline (epoch seconds) that keeps counting while paused
+    ' and rides along to the next episode.
+
+    ' Presets in minutes, the same set the Apple player offers.
+    function presets() as object
+        return [5, 15, 30, 45, 60, 120]
+    end function
+
+    function label(minutes as integer) as string
+        if minutes < 60
+            return minutes.toStr() + " min"
+        end if
+        hours = minutes \ 60
+        if hours = 1
+            return "1 hour"
+        end if
+        return hours.toStr() + " hours"
+    end function
+
+    ' Seconds left until deadline; 0 when off or already passed.
+    function remainingSeconds(deadline as integer, nowSeconds as integer) as integer
+        if deadline <= 0 or deadline <= nowSeconds
+            return 0
+        end if
+        return deadline - nowSeconds
+    end function
+
+    ' Countdown text: m:ss, or h:mm:ss from an hour up.
+    function formatCountdown(seconds as integer) as string
+        total = seconds
+        if total < 0
+            total = 0
+        end if
+        h = total \ 3600
+        mins = (total mod 3600) \ 60
+        secs = total mod 60
+        secsText = secs.toStr()
+        if secs < 10
+            secsText = "0" + secsText
+        end if
+        if h > 0
+            minsText = mins.toStr()
+            if mins < 10
+                minsText = "0" + minsText
+            end if
+            return h.toStr() + ":" + minsText + ":" + secsText
+        end if
+        return mins.toStr() + ":" + secsText
+    end function
+
+end namespace

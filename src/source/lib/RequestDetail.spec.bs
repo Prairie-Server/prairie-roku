@@ -100,29 +100,43 @@ namespace tests
         sub _()
             seasons = [{ number: 1 }, { number: 2 }]
             labels = Prairie.Requests.actionLabels(Prairie.RequestDetail.actions(m.entry({}), seasons, m.features(false, true)))
-            m.assertEqual(labels.join("|"), "Request All Seasons|Choose Seasons…|Cancel")
+            m.assertEqual(labels.join("|"), "Request All Seasons|Choose Seasons…|Close")
             single = Prairie.Requests.actionLabels(Prairie.RequestDetail.actions(m.entry({}), [{ number: 1 }], m.features(false, true)))
-            m.assertEqual(single.join("|"), "Request|Cancel")
+            m.assertEqual(single.join("|"), "Request|Close")
             unsupported = Prairie.Requests.actionLabels(Prairie.RequestDetail.actions(m.entry({}), seasons, m.features(false, false)))
-            m.assertEqual(unsupported.join("|"), "Request|Cancel")
+            m.assertEqual(unsupported.join("|"), "Request|Close")
             movie = Prairie.Requests.actionLabels(Prairie.RequestDetail.actions(m.entry({ media_type: "movie" }), seasons, m.features(false, true)))
-            m.assertEqual(movie.join("|"), "Request|Cancel")
+            m.assertEqual(movie.join("|"), "Request|Close")
         end sub
 
         @it("opens a library title and requests its missing seasons")
         sub _()
             owned = m.entry({ availability: "available", library_content_id: "series:a" })
             labels = Prairie.Requests.actionLabels(Prairie.RequestDetail.actions(owned, [{ number: 3 }, { number: 4 }], m.features(false, true)))
-            m.assertEqual(labels.join("|"), "Open|Request Missing Seasons|Choose Seasons…|Cancel")
+            m.assertEqual(labels.join("|"), "Open|Request Missing Seasons|Choose Seasons…|Close")
             done = m.entry({ availability: "available", library_content_id: "series:a", request: { requestable: false, reason: "already_available" } })
-            m.assertEqual(Prairie.Requests.actionLabels(Prairie.RequestDetail.actions(done, [], m.features(true, true))).join("|"), "Open|Cancel")
+            m.assertEqual(Prairie.Requests.actionLabels(Prairie.RequestDetail.actions(done, [], m.features(true, true))).join("|"), "Open|Close")
+        end sub
+
+        @it("cancels only the viewer's own pending request")
+        sub _()
+            request = { requestable: false, requested_by_viewer: true, request_id: "r", state: "pending", reason: "already_requested" }
+            mine = m.entry({ request: request })
+            list = Prairie.RequestDetail.actions(mine, [], m.features(true, true))
+            m.assertEqual(Prairie.Requests.actionLabels(list).join("|"), "Cancel Request|Close")
+            m.assertEqual(Prairie.Requests.actionAt(list, 0), "withdraw")
+            request.state = "processing"
+            m.assertFalse(Prairie.Requests.canCancel(m.entry({ request: request })))
+            request.state = "pending"
+            request.requested_by_viewer = false
+            m.assertFalse(Prairie.Requests.canCancel(m.entry({ request: request })))
         end sub
 
         @it("adds Notify for someone else's request")
         sub _()
             other = m.entry({ request: { requestable: false, following: true, reason: "already_requested" } })
             list = Prairie.RequestDetail.actions(other, [], m.features(true, true))
-            m.assertEqual(Prairie.Requests.actionLabels(list).join("|"), "Stop notifying me|Cancel")
+            m.assertEqual(Prairie.Requests.actionLabels(list).join("|"), "Stop notifying me|Close")
             m.assertEqual(Prairie.Requests.actionAt(list, 0), "follow")
         end sub
 

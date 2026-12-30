@@ -23,7 +23,7 @@
             <Poster id="poster" loadDisplayMode="scaleToZoom" />
             <Label
                 id="exploreLabel"
-                text="Explore all  ›"
+                text="Explore all"
                 horizAlign="center"
                 vertAlign="center"
                 color="0xF3EFE6FF"
@@ -32,15 +32,13 @@
             />
             <Group id="watchedBadge" visible="false">
                 <Rectangle id="watchedBadgeBg" width="40" height="40" color="0xE0A84AFF" />
-                <Label
+                <Poster
                     id="watchedBadgeMark"
-                    text="✓"
-                    width="40"
-                    height="40"
-                    horizAlign="center"
-                    vertAlign="center"
-                    color="0x141820FF"
-                    font="font:SmallBoldSystemFont"
+                    uri="pkg:/images/icons/tick.png"
+                    translation="[6, 6]"
+                    width="28"
+                    height="28"
+                    blendColor="0x141820FF"
                 />
             </Group>
         </Group>

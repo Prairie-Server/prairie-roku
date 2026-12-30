@@ -1,0 +1,170 @@
+import "pkg:/source/lib/Theme.bs"
+
+sub init()
+    m.colors = Prairie.Theme.colors()
+    m.fill = m.top.findNode("fill")
+    m.hairline = m.top.findNode("hairline")
+    m.edge = m.top.findNode("edge")
+    m.badge = m.top.findNode("badge")
+    m.logo = m.top.findNode("logo")
+    m.badgeNumber = m.top.findNode("badgeNumber")
+    m.numberText = m.top.findNode("numberText")
+    m.nameText = m.top.findNode("nameText")
+    m.lineText = m.top.findNode("lineText")
+    m.statusText = m.top.findNode("statusText")
+    m.nowBlock = m.top.findNode("nowBlock")
+    m.nowText = m.top.findNode("nowText")
+    m.nextBlock = m.top.findNode("nextBlock")
+    m.nextText = m.top.findNode("nextText")
+
+    m.badgeNumber.font = prairieFont(21)
+    m.numberText.font = prairieFont(21)
+    m.lineText.font = prairieFont(20)
+    m.statusText.font = prairieFont(20)
+    m.top.findNode("nowLabel").font = prairieFont(18)
+    m.top.findNode("nextLabel").font = prairieFont(18)
+    m.nowText.font = prairieFont(21)
+    m.nextText.font = prairieFont(21)
+    m.kind = "channel"
+    m.logo.observeField("loadStatus", "onLogoStatus")
+end sub
+
+function contentText(content as object, key as string) as string
+    if content.hasField(key)
+        value = content.getField(key)
+        if value <> invalid
+            return value as string
+        end if
+    end if
+    return ""
+end function
+
+sub onItemContent()
+    content = m.top.itemContent
+    if content = invalid
+        return
+    end if
+    m.kind = contentText(content, "rowKind")
+    isRecording = m.kind = "recording"
+    isGuide = m.kind = "guide"
+
+    m.badge.visible = not isRecording
+    m.numberText.visible = not isRecording
+    m.statusText.visible = isRecording
+    m.lineText.visible = not isGuide
+    m.nowBlock.visible = isGuide
+    m.nextBlock.visible = isGuide
+
+    m.nameText.text = contentText(content, "title")
+    number = contentText(content, "number")
+    m.numberText.text = number
+    m.badgeNumber.text = number
+    logoUrl = contentText(content, "logoUrl")
+    m.logo.uri = logoUrl
+    m.logo.visible = logoUrl.len() > 0
+    m.badgeNumber.visible = logoUrl.len() = 0
+    m.lineText.text = contentText(content, "programLine")
+    m.statusText.text = contentText(content, "status")
+    m.nowText.text = contentText(content, "nowLine")
+    m.nextText.text = contentText(content, "nextLine")
+
+    if isRecording
+        m.nameText.font = prairieDisplayFont(26)
+    else if isGuide
+        m.nameText.font = prairieFont(24)
+    else
+        m.nameText.font = prairieFont(21)
+    end if
+    onLayout()
+end sub
+
+' A logo that fails to load leaves the channel number on the badge.
+sub onLogoStatus()
+    if m.logo.loadStatus = "failed"
+        m.logo.visible = false
+        m.badgeNumber.visible = true
+    end if
+end sub
+
+sub onLayout()
+    width = m.top.width
+    height = m.top.height
+    if width <= 0 or height <= 0
+        return
+    end if
+    for each node in [m.fill, m.hairline, m.edge]
+        node.width = width
+        node.height = height
+    end for
+
+    if m.kind = "recording"
+        textWidth = width - 48
+        m.nameText.translation = [24, 21]
+        m.nameText.width = textWidth
+        m.nameText.height = 36
+        m.lineText.translation = [24, 63]
+        m.lineText.width = textWidth
+        m.lineText.height = 27
+        m.statusText.translation = [24, 93]
+        m.statusText.width = textWidth
+        m.statusText.height = 27
+    else if m.kind = "guide"
+        padX = 27
+        m.badge.translation = [padX, Int((height - 96) / 2)]
+        numberX = padX + 144 + 18
+        m.numberText.translation = [numberX, 0]
+        m.numberText.height = height
+        m.numberText.vertAlign = "center"
+        nameX = numberX + 90 + 18
+        m.nameText.translation = [nameX, 0]
+        m.nameText.width = 330
+        m.nameText.height = height
+        m.nameText.vertAlign = "center"
+        blockX = nameX + 330 + 36
+        blockWidth = Int((width - blockX - padX - 36) / 2)
+        blockTop = Int((height - 93) / 2)
+        m.nowBlock.translation = [blockX, blockTop]
+        m.nextBlock.translation = [blockX + blockWidth + 36, blockTop]
+        m.nowText.width = blockWidth
+        m.nextText.width = blockWidth
+    else
+        padX = 24
+        m.badge.translation = [padX, Int((height - 96) / 2)]
+        numberX = padX + 144 + 18
+        m.numberText.translation = [numberX, 0]
+        m.numberText.height = height
+        m.numberText.vertAlign = "center"
+        nameX = numberX + 90 + 18
+        textWidth = width - nameX - padX
+        middle = Int(height / 2)
+        m.nameText.vertAlign = "bottom"
+        m.nameText.translation = [nameX, middle - 36]
+        m.nameText.width = textWidth
+        m.nameText.height = 33
+        m.lineText.translation = [nameX, middle + 3]
+        m.lineText.width = textWidth
+        m.lineText.height = 30
+    end if
+    onFocusChange()
+end sub
+
+sub onFocusChange()
+    focused = m.top.gridHasFocus and m.top.focusPercent > 0.5
+    m.edge.visible = focused
+    m.hairline.visible = not focused
+    if focused
+        m.fill.blendColor = "0x6C4D19FF"
+        m.fill.opacity = 1
+        m.edge.blendColor = m.colors.ink
+        m.edge.opacity = 0.85
+        m.lineText.color = "0xF3EFE6D9"
+        m.statusText.color = "0xF3EFE6D9"
+    else
+        m.fill.blendColor = m.colors.bgElevated
+        m.fill.opacity = 0.72
+        m.hairline.blendColor = m.colors.ink
+        m.hairline.opacity = 0.1
+        m.lineText.color = m.colors.muted
+        m.statusText.color = m.colors.muted
+    end if
+end sub

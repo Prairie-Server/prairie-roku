@@ -1,55 +1,111 @@
 import "pkg:/source/lib/Theme.bs"
 import "pkg:/source/lib/ArtworkUrl.bs"
 
+' Where the page's content starts: under the top bar, or under the app bar.
+function contentTop() as integer
+    if hasNav()
+        return 144
+    end if
+    return 129
+end function
+
 sub init()
-    colors = Prairie.Theme.colors()
-    m.top.findNode("backdrop").color = colors.bg
-    m.title = m.top.findNode("title")
-    m.lede = m.top.findNode("lede")
+    m.topNav = m.top.findNode("topNav")
+    m.backButton = m.top.findNode("backButton")
+    m.pageTitle = m.top.findNode("pageTitle")
     m.errorLabel = m.top.findNode("errorLabel")
     m.statusLabel = m.top.findNode("statusLabel")
     m.rails = m.top.findNode("rails")
 
-    m.title.color = colors.ink
-    m.lede.color = colors.muted
-    m.errorLabel.color = colors.danger
-    m.statusLabel.color = colors.muted
+    m.errorLabel.font = prairieFont(21)
+    m.statusLabel.font = prairieFont(21)
+    m.rails.rowLabelFont = prairieDisplayFont(33)
+    layoutAppBar(m.backButton, m.pageTitle)
 
     m.top.observeField("libraryCollections", "onCollections")
     m.top.observeField("personalCollections", "onCollections")
-    m.top.observeField("errorText", "onErrorText")
-    m.top.observeField("busy", "onBusy")
+    m.top.observeField("errorText", "onStatus")
+    m.top.observeField("busy", "onStatus")
+    m.top.observeField("navEntries", "onNavEntries")
+    m.top.observeField("navSelectedId", "onNavEntries")
+    m.top.observeField("profileName", "onNavEntries")
     m.rails.observeField("rowItemSelected", "onCollectionSelected")
+    m.topNav.observeField("activatedId", "onNavActivated")
+    onNavEntries()
 end sub
 
-sub onErrorText()
-    m.errorLabel.text = m.top.errorText
-end sub
+function hasNav() as boolean
+    return hasNavEntries(m.top.navEntries)
+end function
 
-sub onBusy()
-    if m.top.busy
-        m.statusLabel.text = "Loading…"
-    else
-        m.statusLabel.text = ""
+sub onNavEntries()
+    shown = hasNav()
+    m.topNav.visible = shown
+    m.backButton.visible = not shown
+    m.pageTitle.visible = not shown
+    placeContent()
+    if shown
+        m.topNav.entries = navEntriesWithProfile(m.top.navEntries, m.top.profileName)
+        m.topNav.selectedId = m.top.navSelectedId
     end if
 end sub
 
-sub appendCollectionRow(content as object, title as string, cards as object)
-    if cards = invalid or cards.count() = 0
+sub onNavActivated()
+    entryId = m.topNav.activatedId
+    if entryId = m.top.navSelectedId
+        focusDefault()
+        return
+    end if
+    m.top.navRequested = entryId
+end sub
+
+' The error line, then the rows: each row's Fraunces title sits 62 px
+' (label and gap) above its cards.
+sub placeContent()
+    top = contentTop()
+    m.errorLabel.translation = [36, top]
+    m.statusLabel.translation = [36, top]
+    if m.errorLabel.text.len() > 0
+        top = top + 42
+    end if
+    m.rails.translation = [24, top + 62]
+end sub
+
+sub onStatus()
+    m.errorLabel.text = m.top.errorText
+    if m.top.busy
+        m.statusLabel.text = "Loading…"
+    else if not hasRows() and m.top.errorText.len() = 0
+        m.statusLabel.text = "No collections yet."
+    else
+        m.statusLabel.text = ""
+    end if
+    placeContent()
+end sub
+
+sub appendCollectionRow(content as object, title as string, cards as dynamic)
+    if type(cards) <> "roArray" or cards.count() = 0
         return
     end if
     row = content.createChild("ContentNode")
     row.title = title
     for each card in cards
         node = row.createChild("ContentNode")
-        node.title = card.title
-        if card.item_count <> invalid and card.item_count > 0
-            node.description = (card.item_count as integer).toStr() + " titles"
+        name = ""
+        if card.title <> invalid
+            name = card.title as string
         end if
+        node.title = name
+        subtitle = ""
+        if card.item_count <> invalid
+            subtitle = (card.item_count as integer).toStr() + " titles"
+        end if
+        art = ""
         if card.poster_url <> invalid and (card.poster_url as string).len() > 0
-            node.hdPosterUrl = Prairie.Artwork.preferred(card.poster_url as string, 200)
+            art = Prairie.Artwork.preferred(card.poster_url as string, 200)
         end if
-        node.addFields({ collection: card })
+        node.hdPosterUrl = art
+        node.addFields({ cardKind: "poster", subtitle: subtitle, progress: -1.0, collection: card })
     end for
 end sub
 
@@ -58,13 +114,21 @@ sub onCollections()
     appendCollectionRow(content, "Library collections", m.top.libraryCollections)
     appendCollectionRow(content, "Your collections", m.top.personalCollections)
     m.rails.content = content
-    if content.getChildCount() = 0 and not m.top.busy
-        m.statusLabel.text = "No collections yet"
-    end if
+    onStatus()
 end sub
 
+function hasRows() as boolean
+    return m.rails.content <> invalid and m.rails.content.getChildCount() > 0
+end function
+
 sub focusDefault()
-    m.rails.setFocus(true)
+    if hasRows()
+        m.rails.setFocus(true)
+    else if hasNav()
+        m.topNav.callFunc("focusSelected")
+    else
+        m.backButton.setFocus(true)
+    end if
 end sub
 
 sub onCollectionSelected()
@@ -87,7 +151,27 @@ function onKeyEvent(key as string, press as boolean) as boolean
     if not press
         return false
     end if
-    if key = "back"
+    if key = "up" and m.rails.isInFocusChain()
+        ' Reached only from the first row.
+        if hasNav()
+            m.topNav.callFunc("focusSelected")
+        else
+            m.backButton.setFocus(true)
+        end if
+        return true
+    else if key = "down" and (m.topNav.isInFocusChain() or m.backButton.hasFocus())
+        if hasRows()
+            m.rails.setFocus(true)
+        end if
+        return true
+    else if key = "OK" and m.backButton.hasFocus()
+        m.top.backRequested = true
+        return true
+    else if key = "back"
+        if (m.topNav.isInFocusChain() or m.backButton.hasFocus()) and hasRows()
+            m.rails.setFocus(true)
+            return true
+        end if
         m.top.backRequested = true
         return true
     end if

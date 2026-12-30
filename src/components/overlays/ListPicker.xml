@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!-- Pick one from a list: a bottom sheet with a tick on the current choice,
+     like the player's pickers. Sits over a screen and keeps every key while
+     it has focus. -->
+<component name="ListPicker" extends="Group">
+    <interface>
+        <field id="titleText" type="string" alias="title.text" />
+        <!-- [{ label, checked }]; opens on the checked one. -->
+        <field id="items" type="array" onChange="onItems" />
+        <!-- The picked index. -->
+        <field id="picked" type="integer" value="-1" alwaysNotify="true" />
+        <field id="closed" type="boolean" value="false" alwaysNotify="true" />
+    </interface>
+    <script type="text/brightscript" uri="ListPicker.bs" />
+    <script type="text/brightscript" uri="pkg:/components/Fonts.bs" />
+    <children>
+        <Rectangle width="1920" height="1080" color="0x00000066" />
+        <Group id="sheet">
+            <Poster id="back" uri="pkg:/images/ui/fill-r24.9.png" width="960" blendColor="0x1C2430FF" />
+            <Label id="title" text="" translation="[36, 27]" width="888" height="48" color="0xF3EFE6FF" />
+            <Group id="rows" translation="[24, 96]" />
+        </Group>
+    </children>
+</component>

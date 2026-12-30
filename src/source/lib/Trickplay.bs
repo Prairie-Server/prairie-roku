@@ -21,7 +21,7 @@ namespace Prairie.Trickplay
             return invalid
         end if
         return {
-            interval_seconds: intOr(raw.interval_seconds, 10),
+            interval_seconds: intervalOr(raw.interval_seconds, 10.0),
             width: intOr(raw.width, 320),
             height: intOr(raw.height, 180),
             tile_columns: intOr(raw.tile_columns, 10),
@@ -29,6 +29,41 @@ namespace Prairie.Trickplay
             thumbnail_count: thumbnailCount,
             sheets: sheets
         }
+    end function
+
+    ' v2 reads a file's previews on their own (WatchTrickplay).
+    function watchPath(contentId as string, fileId as string) as string
+        return "/api/v2/watch/" + contentId.encodeUriComponent() + "/trickplay?file_id=" + fileId.encodeUriComponent()
+    end function
+
+    ' WatchTrickplay in the shape resolveTile takes; invalid without previews.
+    function fromResponse(data as dynamic) as dynamic
+        if type(data) <> "roAssociativeArray"
+            return invalid
+        end if
+        return fromVersion({
+            trickplay: {
+                interval_seconds: intOr(data.interval_ms, 10000) / 1000,
+                width: data.thumbnail_width,
+                height: data.thumbnail_height,
+                tile_columns: data.tile_columns,
+                tile_rows: data.tile_rows,
+                thumbnail_count: data.thumbnail_count,
+                sheets: data.sheets
+            }
+        })
+    end function
+
+    ' The seconds one thumbnail covers; may be a fraction.
+    function intervalOr(value as dynamic, fallback as float) as float
+        if value = invalid
+            return fallback
+        end if
+        seconds = value + 0.0
+        if seconds <= 0
+            return fallback
+        end if
+        return seconds
     end function
 
     function intOr(value as dynamic, fallback as integer) as integer
@@ -58,7 +93,7 @@ namespace Prairie.Trickplay
             return invalid
         end if
 
-        interval = intOr(trickplay.interval_seconds, 10)
+        interval = intervalOr(trickplay.interval_seconds, 10.0)
         columns = intOr(trickplay.tile_columns, 10)
         rows = intOr(trickplay.tile_rows, 10)
         width = intOr(trickplay.width, 320)
@@ -68,7 +103,7 @@ namespace Prairie.Trickplay
             return invalid
         end if
 
-        tileIndex = Fix(CInt(seconds) / interval)
+        tileIndex = Fix(seconds / interval)
         if tileIndex < 0
             tileIndex = 0
         end if
@@ -112,8 +147,9 @@ namespace Prairie.Trickplay
         if total < 0
             total = 0
         end if
-        h = CInt(total / 3600)
-        m = CInt((total mod 3600) / 60)
+        ' Integer division: CInt rounds (37 s became "1:37").
+        h = total \ 3600
+        m = (total mod 3600) \ 60
         s = total mod 60
         if h > 0
             return h.toStr() + ":" + pad2(m) + ":" + pad2(s)

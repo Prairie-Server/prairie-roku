@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!--
+  RowList item for Who's Watching: a round avatar (the profile picture, or the
+  name's initial in amber), the name, and Primary / Child / PIN beneath, with a
+  lock badge for a PIN profile. Mirrors the Tizen/webOS profile tile.
+  itemContent.profile is the /api/v2 profile object.
+-->
+<component name="ProfileCard" extends="Group">
+    <interface>
+        <field id="itemContent" type="node" onChange="onItemContent" />
+        <field id="width" type="float" />
+        <field id="height" type="float" />
+        <field id="focusPercent" type="float" onChange="onFocusChange" />
+        <field id="rowListHasFocus" type="bool" onChange="onFocusChange" />
+    </interface>
+    <script type="text/brightscript" uri="ProfileCard.bs" />
+    <children>
+        <Poster
+            id="avatarBg"
+            uri="pkg:/images/icons/circle.png"
+            translation="[110, 6]"
+            width="140"
+            height="140"
+            blendColor="0x222B38FF"
+        />
+        <Label
+            id="initial"
+            text=""
+            translation="[110, 6]"
+            width="140"
+            height="140"
+            horizAlign="center"
+            vertAlign="center"
+            font="font:LargeBoldSystemFont"
+            color="0xE0A84AFF"
+        />
+        <MaskGroup
+            id="avatarMask"
+            maskUri="pkg:/images/icons/circle.png"
+            maskSize="[140, 140]"
+            translation="[110, 6]"
+            visible="false"
+        >
+            <Poster id="avatar" width="140" height="140" loadDisplayMode="scaleToZoom" />
+        </MaskGroup>
+        <Poster
+            id="lockBadge"
+            uri="pkg:/images/icons/lock.png"
+            translation="[222, 6]"
+            width="30"
+            height="30"
+            blendColor="0x9AA3B2FF"
+            visible="false"
+        />
+        <Label
+            id="name"
+            text=""
+            translation="[0, 160]"
+            width="360"
+            horizAlign="center"
+            font="font:MediumSystemFont"
+            color="0xF3EFE6FF"
+        />
+        <Label
+            id="meta"
+            text=""
+            translation="[0, 204]"
+            width="360"
+            horizAlign="center"
+            font="font:SmallSystemFont"
+            color="0x9AA3B2FF"
+        />
+    </children>
+</component>

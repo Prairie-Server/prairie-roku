@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!--
+  A Libraries tab tile, as on Tizen/webOS (libraries_screen.dart
+  _LibraryCard) at 1.5x: a bgElevated tile with 21 px corners and, centred,
+  the library type's icon (amber, 42 px) above the library name (Fraunces 27).
+  Focus: scale 1.05, a white (90%) outline and a soft drop shadow, as on the
+  Home cards. itemContent fields: title, icon (a src/images/icons name).
+-->
+<component name="LibraryTile" extends="Group">
+    <interface>
+        <field id="itemContent" type="node" onChange="onItemContent" />
+        <field id="width" type="float" onChange="onLayout" />
+        <field id="height" type="float" onChange="onLayout" />
+        <field id="focusPercent" type="float" onChange="onFocusChange" />
+        <field id="rowFocusPercent" type="float" onChange="onFocusChange" />
+        <field id="rowListHasFocus" type="bool" onChange="onFocusChange" />
+    </interface>
+    <script type="text/brightscript" uri="LibraryTile.bs" />
+    <script type="text/brightscript" uri="pkg:/components/Fonts.bs" />
+    <children>
+        <Group id="lift">
+            <Poster id="shadow" uri="pkg:/images/ui/shadow-r24.9.png" opacity="0" />
+            <Poster id="fill" uri="pkg:/images/ui/fill-r21.9.png" blendColor="0x1C2430FF" />
+            <Poster id="glyph" width="42" height="42" blendColor="0xE0A84AFF" />
+            <Label id="name" horizAlign="center" vertAlign="center" color="0xF3EFE6FF" />
+            <Poster id="outline" uri="pkg:/images/ui/outline-r21.9.png" blendColor="0xFFFFFFFF" opacity="0" />
+        </Group>
+    </children>
+</component>

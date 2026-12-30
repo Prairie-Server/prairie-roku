@@ -32,7 +32,7 @@ namespace Prairie.SignIn
     end function
 
     ' Copy for a device sign-in state: { status, hint, action, showsCode }.
-    ' States: gettingCode, waiting, newCode, declined, failed.
+    ' States: "" (no server yet), gettingCode, waiting, newCode, declined, failed.
     function stateCopy(state as string, activate = "" as string) as object
         copy = {
             status: "Waiting for approval",
@@ -40,7 +40,13 @@ namespace Prairie.SignIn
             action: "Show a new code",
             showsCode: true
         }
-        if state = "gettingCode"
+        if state = ""
+            ' Nothing has been requested yet, so there is no code to scan.
+            copy.status = ""
+            copy.hint = "Scan a code, sign in there, and approve this TV."
+            copy.action = "Show QR code"
+            copy.showsCode = false
+        else if state = "gettingCode"
             copy.status = "Getting a sign-in code…"
             copy.showsCode = false
         else if state = "newCode"

@@ -1,3 +1,5 @@
+import "pkg:/source/lib/Catalog.bs"
+
 ' For You top bar tab: the profile's main recommendation row, then one row
 ' per taste cluster. The screen is rebuilt and re-read every time it is shown,
 ' so it refreshes when shown again (android a#676).
@@ -18,7 +20,7 @@ namespace Prairie.ForYou
             return invalid
         end if
         items = []
-        for each item in raw.items
+        for each item in Prairie.Catalog.withoutEbooks(raw.items)
             if type(item) = "roAssociativeArray" and item.content_id <> invalid and items.count() < 20
                 items.push(item)
             end if

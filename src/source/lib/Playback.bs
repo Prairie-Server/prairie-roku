@@ -1,8 +1,59 @@
+import "pkg:/source/lib/ApiClient.bs"
+import "pkg:/source/lib/Timeline.bs"
 import "pkg:/source/lib/UrlUtils.bs"
 import "pkg:/source/lib/PlaybackSettings.bs"
 import "pkg:/source/lib/QualityLadder.bs"
 
 namespace Prairie.Playback
+
+    ' The start body's file_id: always text, as on Tizen/webOS
+    ' (playback_session_api.dart sends body['file_id'].toString()); the server
+    ' rejects a number with "expected string".
+    function fileIdText(value as dynamic) as string
+        number = fileIdNumber(value)
+        if number < 0
+            return ""
+        end if
+        return number.toStr()
+    end function
+
+    ' A file id as a number. Servers send file_id as a number or as numeric
+    ' text ("4994"); -1 when it is neither.
+    function fileIdNumber(value as dynamic) as integer
+        kind = type(value)
+        if kind = "roString" or kind = "String"
+            text = (value as string).trim()
+            if text.len() = 0
+                return -1
+            end if
+            number = text.toInt()
+            if number.toStr() <> text
+                return -1
+            end if
+            return number
+        end if
+        if kind = "roInt" or kind = "Integer" or kind = "roInteger" or kind = "LongInteger" or kind = "roLongInteger" or kind = "roFloat" or kind = "Float" or kind = "roDouble" or kind = "Double"
+            return Int(value)
+        end if
+        return -1
+    end function
+
+
+    ' The server gives its encoder 30 seconds to produce the first picture, on
+    ' top of planning, so the usual 30-second limit gives up too early. As on
+    ' Tizen/webOS (transcodeStartupTimeout).
+    function streamStartTimeoutMs() as integer
+        return 90000
+    end function
+
+    ' Request options for anything that makes the server open a stream.
+    ' Leaving the player abandons it, so the next page doesn't wait for it.
+    function streamStartOptions(session as object) as object
+        options = Prairie.Api.sessionOptions(session)
+        options.timeoutMs = streamStartTimeoutMs()
+        options.abandonable = true
+        return options
+    end function
 
     function startPath() as string
         return "/api/v2/playback/start"
@@ -89,12 +140,26 @@ namespace Prairie.Playback
         return method = "remux" or method = "transcode"
     end function
 
+    ' The three hls_*_renditions features have the server list every embedded
+    ' text subtitle in the HLS stream (transcodes and copies), where the Video
+    ' node finds them as availableSubtitleTracks.
+    function clientFeatures() as object
+        return [
+            "playback_plan_v3",
+            "neutral_playback_v3_contract_v1",
+            "embedded_subtitles_v1",
+            "hls_subtitle_renditions_v1",
+            "hls_remux_subtitle_renditions_v1",
+            "hls_subtitle_renditions_all_v1"
+        ]
+    end function
+
     function buildStartBody(input as object) as string
         caps = defaultCapabilities()
         body = {
             protocol_version: 3,
-            client_features: ["playback_plan_v3", "neutral_playback_v3_contract_v1", "embedded_subtitles_v1"],
-            file_id: input.fileId as integer,
+            client_features: clientFeatures(),
+            file_id: fileIdText(input.fileId),
             profile_id: input.profileId as string,
             playback_attempt_id: newRequestId(),
             quality_preference: "auto",
@@ -123,7 +188,9 @@ namespace Prairie.Playback
                 body.client_playback_context.deliveries.original_http.enabled = false
             end if
         end if
-        if input.startPosition <> invalid and (input.startPosition as float) > 0
+        ' Omitted start_position asks the server to resume; an explicit 0
+        ' (Up Next and autoplay) starts from the beginning.
+        if input.startPosition <> invalid and (input.startPosition as float) >= 0
             body.start_position = input.startPosition as float
         end if
         ' Remembered per-series audio choice (index into the version audio_tracks).
@@ -204,9 +271,13 @@ namespace Prairie.Playback
                     subtitles: { embedded_text: false, sidecar_text: false, ass_styling: false, embedded_bitmap: false, sidecar_bitmap: false, font_attachments: false },
                     features: [], auth_header_refresh: false, validated_claims: [], transformations: []
                 },
+                ' Off on Roku: its MP4/MKV reader needs byte-range (206)
+                ' responses, and the server's on-the-fly progressive remux
+                ' answers a range request with the whole file (200), which
+                ' Roku rejects. Remuxes come as HLS instead.
                 progressive: {
-                    enabled: true,
-                    supported_on_device: true,
+                    enabled: false,
+                    supported_on_device: false,
                     containers: ["mp4", "mpegts", "hls", "mkv"],
                     video_codecs: ["h264", "hevc"],
                     audio_decode_codecs: ["aac", "ac3", "eac3", "mp3"],
@@ -215,6 +286,8 @@ namespace Prairie.Playback
                     subtitles: { embedded_text: false, sidecar_text: false, ass_styling: false, embedded_bitmap: false, sidecar_bitmap: false, font_attachments: false },
                     features: [], auth_header_refresh: false, validated_claims: [], transformations: []
                 },
+                ' hls_copy_mpegts_v1: Roku plays a copied video in fragmented MP4
+                ' without sound, so ask for MPEG-TS segments.
                 hls: {
                     enabled: true,
                     supported_on_device: true,
@@ -224,7 +297,7 @@ namespace Prairie.Playback
                     audio_passthrough_codecs: [],
                     max_channels: 6,
                     subtitles: { embedded_text: false, sidecar_text: false, ass_styling: false, embedded_bitmap: false, sidecar_bitmap: false, font_attachments: false },
-                    features: [], auth_header_refresh: false, validated_claims: [], transformations: []
+                    features: ["hls_copy_mpegts_v1"], auth_header_refresh: false, validated_claims: [], transformations: []
                 }
             }
         }
@@ -247,17 +320,21 @@ namespace Prairie.Playback
         playMethod = "transcode"
         if delivery = "original_http"
             playMethod = "direct"
-        else if delivery = "server_remux_progressive"
+        else if delivery = "server_remux_progressive" or delivery = "server_remux_hls"
             playMethod = "remux"
         end if
         streamUrl = ""
         streamProtocol = "hls"
+        streamContainer = ""
         if plan.stream <> invalid
             if plan.stream.url <> invalid
                 streamUrl = plan.stream.url as string
             end if
             if plan.stream.protocol <> invalid
                 streamProtocol = plan.stream.protocol as string
+            end if
+            if plan.stream.container <> invalid
+                streamContainer = plan.stream.container as string
             end if
         end if
         position = 0
@@ -301,8 +378,12 @@ namespace Prairie.Playback
                 effectiveHeight = plan.effective_recipe.height as integer
             end if
         end if
+        sessionId = data.session_id
+        if sessionId = invalid
+            sessionId = plan.session_id
+        end if
         return {
-            session_id: data.session_id,
+            session_id: sessionId,
             media_file_id: plan.effective_media_file_id,
             play_method: playMethod,
             position: position,
@@ -312,8 +393,13 @@ namespace Prairie.Playback
             selected_audio: selectedAudio,
             duration_seconds: duration,
             effective_height: effectiveHeight,
+            timeline: Prairie.Timeline.fromPlan(plan.timeline),
+            subtitles: subtitleInventory(plan),
+            supports_seek_reanchor: listsFeature(data.server_features, "seek_reanchor_v1") or listsFeature(plan.server_features, "seek_reanchor_v1"),
+            delivery: delivery,
             playback_info: {
                 stream_type: streamProtocol,
+                container: streamContainer,
                 can_seek_anywhere: canSeekAnywhere,
                 transcode_audio: playMethod = "transcode",
                 video_codec: videoCodec,
@@ -325,6 +411,43 @@ namespace Prairie.Playback
             plan_attempt_key: plan.plan_attempt_key,
             attempted_plan_keys: [plan.plan_attempt_key]
         }
+    end function
+
+    ' Every subtitle track of the file, as the server lists them.
+    function subtitleInventory(plan as object) as object
+        if type(plan.subtitle) = "roAssociativeArray" and type(plan.subtitle.inventory) = "roArray"
+            return plan.subtitle.inventory
+        end if
+        return []
+    end function
+
+    function listsFeature(features as dynamic, name as string) as boolean
+        if type(features) <> "roArray"
+            return false
+        end if
+        for each feature in features
+            if type(feature) = "roString" or type(feature) = "String"
+                if feature = name
+                    return true
+                end if
+            end if
+        end for
+        return false
+    end function
+
+    ' A new stream of the same plan at positionSeconds (media time), for a seek
+    ' the playing one cannot serve. The quality must be the one it was asked with.
+    function buildSeekReplanBody(playback as object, positionSeconds as float) as string
+        quality = "auto"
+        if playback.quality_preference <> invalid and (playback.quality_preference as string).len() > 0
+            quality = playback.quality_preference as string
+        end if
+        ' The same tracks too: the plan's own audio identity.
+        selectedTracks = {}
+        if playback.selected_audio <> invalid
+            selectedTracks.audio = playback.selected_audio
+        end if
+        return replanBody(playback, "seek_reanchor", quality, positionSeconds, selectedTracks)
     end function
 
     ' Quality change: keeps the current audio track.
@@ -362,7 +485,7 @@ namespace Prairie.Playback
         planKey = playback.plan_attempt_key as string
         body = {
             protocol_version: 3,
-            client_features: ["playback_plan_v3", "neutral_playback_v3_contract_v1", "embedded_subtitles_v1"],
+            client_features: clientFeatures(),
             operation: operation,
             playback_attempt_id: attemptId,
             replan_request_id: newRequestId(),
@@ -414,6 +537,10 @@ namespace Prairie.Playback
         ' Session-scoped state the replan response does not repeat.
         nextPlayback.installation_id = playback.installation_id
         nextPlayback.progress_sequence = playback.progress_sequence
+        nextPlayback.quality_preference = playback.quality_preference
+        if playback.supports_seek_reanchor = true
+            nextPlayback.supports_seek_reanchor = true
+        end if
         return nextPlayback
     end function
 
@@ -572,6 +699,58 @@ namespace Prairie.Playback
         return nextPlayback
     end function
 
+    ' Roku streamFormat for a progressive file's container, or "".
+    function containerStreamFormat(container as string) as string
+        kind = LCase(container.trim())
+        if kind = "mp4" or kind = "m4v" or kind = "mov" or kind = "fmp4"
+            return "mp4"
+        else if kind = "mkv" or kind = "matroska" or kind = "webm"
+            return "mkv"
+        else if kind = "mpegts" or kind = "ts" or kind = "m2ts"
+            return "ts"
+        else if kind = "hls"
+            return "hls"
+        end if
+        return ""
+    end function
+
+    ' Why a start response has nothing to play: the plan's decision reason (or
+    ' status / outcome), for the player's error line; "" when none is given.
+    function startFailureReason(data as dynamic) as string
+        if type(data) <> "roAssociativeArray"
+            return ""
+        end if
+        plan = data.playback_plan
+        if type(plan) <> "roAssociativeArray"
+            plan = {}
+        end if
+        for each key in ["decision_reason", "reason", "status", "outcome", "error"]
+            for each source in [plan, data]
+                value = source[key]
+                if value <> invalid and type(value) <> "roAssociativeArray" and type(value) <> "roArray"
+                    text = (value.toStr()).trim()
+                    if text.len() > 0
+                        return text
+                    end if
+                end if
+            end for
+        end for
+        return ""
+    end function
+
+    ' The player's error line for a start with nothing to play.
+    ' adaptation_unavailable: the file needs remux/transcode, which a forced
+    ' Direct Play rules out.
+    function startFailureMessage(reason as string) as string
+        if reason = "adaptation_unavailable"
+            return "This title can't play directly on this TV. Turn off Force direct play in Settings."
+        end if
+        if reason.len() > 0
+            return "Playback failed to start: " + reason
+        end if
+        return "Playback failed to start"
+    end function
+
     function detectStreamFormat(playback as object) as string
         if playback = invalid
             return "hls"
@@ -585,6 +764,16 @@ namespace Prairie.Playback
         end if
         if streamType = "mp4" or streamType = "dash"
             return streamType
+        end if
+        ' A progressive stream (direct play or a remux) is one file: its
+        ' container decides the format. Treating it as HLS fails to parse.
+        container = ""
+        if playback.playback_info <> invalid and playback.playback_info.container <> invalid
+            container = LCase(playback.playback_info.container as string)
+        end if
+        format = containerStreamFormat(container)
+        if format.len() > 0
+            return format
         end if
         url = ""
         if playback.manifest_url <> invalid and (playback.manifest_url as string).len() > 0

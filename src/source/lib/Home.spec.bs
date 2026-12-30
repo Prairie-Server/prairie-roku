@@ -20,6 +20,20 @@ namespace tests
             m.assertEqual(Prairie.Home.sectionsFromResponse({ sections: "nope" }).count(), 0)
         end sub
 
+        @it("drops ebooks, and a row of nothing else")
+        sub _()
+            sections = Prairie.Home.sectionsFromResponse({
+                sections: [
+                    { id: "books", title: "Recently Added in eBooks", items: [{ content_id: "1", type: "ebook" }] },
+                    { id: "mixed", title: "Watched", items: [{ content_id: "2", type: "ebook" }, { content_id: "3", type: "movie" }] }
+                ]
+            })
+            m.assertEqual(sections.count(), 1)
+            m.assertEqual(sections[0].id, "mixed")
+            m.assertEqual(sections[0].items.count(), 1)
+            m.assertEqual(sections[0].items[0].content_id, "3")
+        end sub
+
         @it("caps each row at 20 cards")
         sub _()
             items = []

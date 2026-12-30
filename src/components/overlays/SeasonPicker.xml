@@ -10,6 +10,7 @@
         <function name="focusDefault" />
     </interface>
     <script type="text/brightscript" uri="SeasonPicker.bs" />
+    <script type="text/brightscript" uri="pkg:/components/ButtonIcon.bs" />
     <children>
         <Rectangle id="dim" width="1920" height="1080" color="0x000000C0" />
         <Rectangle id="panel" translation="[460, 120]" width="1000" height="840" color="0x1E2430FF">

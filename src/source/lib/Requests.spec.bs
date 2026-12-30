@@ -22,6 +22,8 @@ namespace tests
             m.assertEqual(Prairie.Requests.legacySectionPath("popular_series"), "/api/v2/requests/discover/popular_series?page=1")
             m.assertEqual(Prairie.Requests.searchPath(" the heat "), "/api/v2/requests/search?q=the%20heat&media_type=all&page=1")
             m.assertEqual(Prairie.Requests.createPath(), "/api/v2/requests")
+            m.assertEqual(Prairie.Requests.minePath(), "/api/v2/requests/mine?limit=20")
+            m.assertEqual(Prairie.Requests.cancelPath("18 34"), "/api/v2/requests/18%2034/cancel")
         end sub
 
         @describe("status")
@@ -72,6 +74,52 @@ namespace tests
             noState = m.result(12, "Bare")
             noState.delete("request")
             m.assertEqual(Prairie.Requests.card(noState).state, "Request")
+        end sub
+
+        @it("words every request state")
+        sub _()
+            words = []
+            for each state in ["pending", "Approved", "processing", "partially_available", "available", "declined", "cancelled", "failed", "new_one", invalid]
+                words.push(Prairie.Requests.requestStateText(state))
+            end for
+            m.assertEqual(words.join("|"), "Pending|Approved|Processing|Partly available|Available|Declined|Cancelled|Failed|Requested|Requested")
+            source = m.result(9, "Up")
+            source.request = { request_id: "r1", state: "processing", requestable: false }
+            entry = Prairie.Requests.card(source)
+            m.assertEqual(entry.state, "Processing")
+            m.assertEqual(entry.requestId, "r1")
+            m.assertEqual(entry.requestState, "processing")
+        end sub
+
+        @it("lists the viewer's requests, the latest per title")
+        sub _()
+            cards = Prairie.Requests.mineCards({ items: [
+                { id: "3", tmdb_id: 5, media_type: "movie", title: "Heat", year: 1995, state: "pending" },
+                { id: "2", tmdb_id: 6, media_type: "series", title: "Lost", state: "available", library_content_id: "series:lost" },
+                { id: "1", tmdb_id: 5, media_type: "movie", title: "Heat", state: "cancelled" },
+                { tmdb_id: 7, media_type: "movie", title: "No id", state: "pending" },
+                "junk"
+            ] })
+            m.assertEqual(cards.count(), 2)
+            m.assertEqual(cards[0].requestId, "3")
+            m.assertTrue(Prairie.Requests.canCancel(cards[0]))
+            m.assertTrue(cards[1].inLibrary)
+            m.assertFalse(Prairie.Requests.canCancel(cards[1]))
+            m.assertEqual(Prairie.Requests.mineCards(invalid).count(), 0)
+            m.assertEqual(Prairie.Requests.mineCards({ items: "x" }).count(), 0)
+        end sub
+
+        @it("takes a created or cancelled request's state")
+        sub _()
+            entry = Prairie.Requests.card(m.result(5, "Heat"))
+            Prairie.Requests.applyRequest(entry, { id: "9", state: "approved" }, "pending")
+            m.assertEqual(entry.requestId, "9")
+            m.assertEqual(entry.state, "Approved")
+            m.assertFalse(entry.requestable)
+            m.assertTrue(entry.requestedByViewer)
+            Prairie.Requests.applyRequest(entry, invalid, "cancelled")
+            m.assertEqual(entry.state, "Cancelled")
+            m.assertEqual(entry.requestId, "9")
         end sub
 
         @it("drops incomplete results and duplicates")
@@ -219,20 +267,20 @@ namespace tests
             m.assertTrue(Prairie.Requests.card({ tmdb_id: 9, title: "Bare", media_type: "movie" }).requestable)
         end sub
 
-        @it("offers Request, Open or nothing besides Cancel")
+        @it("offers Request, Open or nothing besides Close")
         sub _()
             entry = Prairie.Requests.card(m.result(5, "Heat"))
             actions = Prairie.Requests.actions(entry)
-            m.assertEqual(Prairie.Requests.actionLabels(actions).join("|"), "Request|Cancel")
+            m.assertEqual(Prairie.Requests.actionLabels(actions).join("|"), "Request|Close")
             m.assertEqual(Prairie.Requests.actionAt(actions, 0), "request")
             m.assertEqual(Prairie.Requests.actionAt(actions, 5), "cancel")
             owned = m.result(6, "Owned")
             owned.availability = "available"
             owned.library_content_id = "movie:o"
-            m.assertEqual(Prairie.Requests.actionLabels(Prairie.Requests.actions(Prairie.Requests.card(owned))).join("|"), "Open|Cancel")
+            m.assertEqual(Prairie.Requests.actionLabels(Prairie.Requests.actions(Prairie.Requests.card(owned))).join("|"), "Open|Close")
             done = m.result(7, "Done")
             done.request = { request_id: "r" }
-            m.assertEqual(Prairie.Requests.actionLabels(Prairie.Requests.actions(Prairie.Requests.card(done))).join("|"), "Cancel")
+            m.assertEqual(Prairie.Requests.actionLabels(Prairie.Requests.actions(Prairie.Requests.card(done))).join("|"), "Close")
         end sub
 
         @it("describes the title and the created request")
@@ -242,8 +290,13 @@ namespace tests
             source.overview = "Crime"
             source.request = { request_id: "r" }
             entry = Prairie.Requests.card(source)
-            m.assertEqual(Prairie.Requests.dialogMessage(entry), "1995 · Series · Requested" + chr(10) + chr(10) + "Crime")
-            m.assertEqual(Prairie.Requests.cardCaption(entry), "1995 · Requested")
+            m.assertEqual(Prairie.Requests.dialogMessage(entry), "1995 · Series · Requested" + chr(10) + "Someone has already requested this title." + chr(10) + chr(10) + "Crime")
+            m.assertEqual(Prairie.Requests.cardCaption(entry), "Requested")
+            source.request = { requested_by_viewer: true, request_id: "r", state: "pending" }
+            source.delete("overview")
+            m.assertEqual(Prairie.Requests.dialogMessage(Prairie.Requests.card(source)), "1995 · Series · Pending" + chr(10) + "You requested this title.")
+            source.request = { requestable: true }
+            m.assertEqual(Prairie.Requests.cardCaption(Prairie.Requests.card(source)), "1995 · Series")
             plain = Prairie.Requests.card(m.result(6, "Plain"))
             m.assertEqual(Prairie.Requests.dialogMessage(plain), "Movie")
             m.assertEqual(Prairie.Requests.createdMessage({ status: "approved" }, "Heat"), "Heat was requested and approved.")
@@ -259,7 +312,9 @@ namespace tests
             items = Prairie.Requests.screenItems([entry, Prairie.Requests.card(m.result(6, "Plain"))])
             m.assertEqual(items.count(), 2)
             m.assertEqual(items[0].content_id, "request:series:5")
-            m.assertEqual(items[0].title, "Heat · Requested")
+            m.assertEqual(items[0].title, "Heat")
+            m.assertEqual(items[0].card_subtitle, "Requested")
+            m.assertEqual(items[1].card_subtitle, "Movie")
             m.assertEqual(items[1].title, "Plain")
             m.assertFalse(items[1].watched)
             m.assertTrue(Prairie.Requests.isCardId("request:movie:6"))

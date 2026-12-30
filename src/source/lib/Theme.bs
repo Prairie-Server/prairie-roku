@@ -8,6 +8,7 @@ namespace Prairie.Theme
             bgSoft: "0x222B38FF",
             amber: "0xE0A84AFF",
             amberDeep: "0xC48C2EFF",
+            amberBright: "0xF0C574FF",
             ink: "0xF3EFE6FF",
             muted: "0x9AA3B2FF",
             danger: "0xE07070FF",

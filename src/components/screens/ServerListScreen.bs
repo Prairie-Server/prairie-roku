@@ -1,43 +1,60 @@
 import "pkg:/source/lib/Theme.bs"
 
+' The lists' viewport: 954 wide, 510 tall (y 540 to 1050).
+function viewportHeight() as integer
+    return 510
+end function
+
 sub init()
-    colors = Prairie.Theme.colors()
-    m.top.findNode("backdrop").color = colors.bg
+    m.colors = Prairie.Theme.colors()
     m.eyebrow = m.top.findNode("eyebrow")
     m.title = m.top.findNode("title")
     m.lede = m.top.findNode("lede")
     m.statusLabel = m.top.findNode("statusLabel")
     m.errorLabel = m.top.findNode("errorLabel")
-    m.serverList = m.top.findNode("serverList")
-    m.scanBg = m.top.findNode("scanBg")
-    m.scanLabel = m.top.findNode("scanLabel")
-    m.addBg = m.top.findNode("addBg")
-    m.removeBg = m.top.findNode("removeBg")
-    m.backBg = m.top.findNode("backBg")
+    m.scanButton = m.top.findNode("scanButton")
+    m.addButton = m.top.findNode("addButton")
+    m.removeButton = m.top.findNode("removeButton")
+    m.listBody = m.top.findNode("listBody")
 
-    m.eyebrow.color = colors.amber
-    m.title.color = colors.ink
-    m.lede.color = colors.muted
-    m.statusLabel.color = colors.amber
-    m.errorLabel.color = colors.danger
-    m.scanBg.color = colors.amber
-    m.scanLabel.color = colors.bg
-    m.addBg.color = colors.bgSoft
-    m.removeBg.color = colors.bgSoft
-    m.backBg.color = colors.bgSoft
+    m.eyebrow.font = prairieFont(21)
+    m.title.font = prairieDisplayFont(48)
+    m.title.text = Prairie.Theme.brandName()
+    m.lede.font = prairieFont(21)
+    m.statusLabel.font = prairieFont(21)
+    m.errorLabel.font = prairieFont(21)
+    m.buttons = [m.scanButton, m.addButton, m.removeButton]
 
+    ' items: { node, kind, entry | hit } in list order (focusable rows only).
+    m.serverRows = []
     m.focusedEntry = invalid
     m.top.observeField("servers", "onServersChanged")
     m.top.observeField("discovered", "onServersChanged")
     m.top.observeField("statusText", "onStatusText")
     m.top.observeField("errorText", "onErrorText")
     m.top.observeField("busy", "onBusy")
-    m.serverList.observeField("rowItemSelected", "onItemSelected")
-    m.serverList.observeField("rowItemFocused", "onItemFocused")
+    layoutButtons()
+    onServersChanged()
 end sub
 
+' Buttons 18 px apart, as wide as their labels.
+sub layoutButtons()
+    x = 483
+    for each button in m.buttons
+        button.translation = [x, 405]
+        x = x + button.width + 18
+    end for
+end sub
+
+' MainScene's scan messages in the Tizen/webOS wording.
 sub onStatusText()
-    m.statusLabel.text = m.top.statusText
+    status = m.top.statusText
+    if status = "Scanning for Prairie servers…"
+        status = "Looking for Prairie servers on your network…"
+    else if status = "No Prairie servers found on the LAN"
+        status = "No Prairie servers found — add one manually or scan again"
+    end if
+    m.statusLabel.text = status
 end sub
 
 sub onErrorText()
@@ -46,111 +63,175 @@ end sub
 
 sub onBusy()
     if m.top.busy
-        m.scanLabel.text = "📡 Scanning…"
+        m.scanButton.text = "Scanning…"
     else
-        m.scanLabel.text = "📡 Scan LAN"
+        m.scanButton.text = "Scan again"
     end if
+    layoutButtons()
+    onServersChanged()
 end sub
 
+' ---------------------------------------------------------------- lists ----
+
+' Saved, then Discovered (headings amber Sora 21), rows 108 tall 12 apart.
+' Focus stays on the same position in the list when it is rebuilt.
 sub onServersChanged()
-    content = CreateObject("roSGNode", "ContentNode")
-    row = content.createChild("ContentNode")
+    focusIndex = focusedItemIndex()
+    m.listBody.removeChildrenIndex(m.listBody.getChildCount(), 0)
+    m.serverRows = []
+    y = 0
 
     servers = m.top.servers
-    if servers <> invalid
+    if servers <> invalid and servers.count() > 0
+        y = addHeading("Saved", y)
         for each entry in servers
-            item = row.createChild("ContentNode")
             name = entry.url
             if entry.displayName <> invalid and (entry.displayName as string).len() > 0
                 name = entry.displayName as string
             end if
-            meta = entry.url
+            state = "Saved · "
             if entry.isActive = true
-                meta = "Active · " + meta
+                state = "Active · "
             end if
-            item.title = name
-            item.description = meta
-            item.addFields({
-                kind: "saved",
-                entry: entry
-            })
+            y = addItem("server", name, state + entry.url, y, { kind: "saved", entry: entry })
         end for
+        y = y + 12
     end if
 
     discovered = m.top.discovered
-    if discovered <> invalid
-        for each hit in discovered
-            item = row.createChild("ContentNode")
-            name = hit.url
-            if hit.serverName <> invalid and (hit.serverName as string).trim().len() > 0
-                name = hit.serverName as string
-            end if
-            item.title = name
-            item.description = "Found · " + hit.url
-            item.addFields({
-                kind: "discovered",
-                hit: hit
-            })
-        end for
+    hasHits = discovered <> invalid and discovered.count() > 0
+    if hasHits or m.top.busy
+        y = addHeading("Discovered", y)
+        if hasHits
+            for each hit in discovered
+                name = hit.url
+                if hit.serverName <> invalid and (hit.serverName as string).trim().len() > 0
+                    name = hit.serverName as string
+                end if
+                y = addItem("scan", name, "Found · " + hit.url, y, { kind: "discovered", hit: hit })
+            end for
+        else
+            addNote("Scanning your network for Prairie…", y)
+        end if
     end if
 
-    m.serverList.content = content
+    if m.serverRows.count() = 0 and not m.top.busy and (servers = invalid or servers.count() = 0)
+        addNote("No servers yet — wait for the scan, or add a URL manually.", 24)
+    end if
+
+    m.listBody.translation = [0, 0]
+    if focusIndex >= 0
+        if m.serverRows.count() > 0
+            focusItem(focusIndex)
+        else
+            m.scanButton.setFocus(true)
+        end if
+    end if
+end sub
+
+function addHeading(text as string, y as integer) as integer
+    label = m.listBody.createChild("Label")
+    label.font = prairieFont(21)
+    label.color = m.colors.amber
+    label.text = text
+    label.height = 30
+    label.translation = [0, y]
+    return y + 30 + 12
+end function
+
+sub addNote(text as string, y as integer)
+    label = m.listBody.createChild("Label")
+    label.font = prairieFont(21)
+    label.color = m.colors.muted
+    label.width = 954
+    label.wrap = true
+    label.text = text
+    label.translation = [0, y + 24]
+end sub
+
+function addItem(icon as string, title as string, subtitle as string, y as integer, data as object) as integer
+    node = m.listBody.createChild("ServerListItem")
+    node.itemWidth = 954
+    node.icon = icon
+    node.title = title
+    node.subtitle = subtitle
+    node.translation = [0, y]
+    data.node = node
+    m.serverRows.push(data)
+    return y + 108 + 12
+end function
+
+function focusedItemIndex() as integer
+    for i = 0 to m.serverRows.count() - 1
+        if m.serverRows[i].node.hasFocus()
+            return i
+        end if
+    end for
+    return -1
+end function
+
+' Focuses a row and scrolls the lists so it is fully in the viewport.
+sub focusItem(index as integer)
+    if m.serverRows.count() = 0
+        return
+    end if
+    if index < 0
+        index = 0
+    else if index > m.serverRows.count() - 1
+        index = m.serverRows.count() - 1
+    end if
+    item = m.serverRows[index]
+    node = item.node
+    node.setFocus(true)
+    if item.kind = "saved"
+        m.focusedEntry = item.entry
+    end if
+    top = node.translation[1]
+    offset = -m.listBody.translation[1]
+    ' Show the heading above the first row of a group.
+    if index = 0 or m.serverRows[index - 1].kind <> item.kind
+        top = top - 42
+    end if
+    bottom = node.translation[1] + 108
+    if top < offset
+        offset = top
+    else if bottom > offset + viewportHeight()
+        offset = bottom - viewportHeight()
+    end if
+    if offset < 0
+        offset = 0
+    end if
+    m.listBody.translation = [0, -offset]
 end sub
 
 sub focusDefault()
-    if m.serverList.content <> invalid and m.serverList.content.getChildCount() > 0
-        row = m.serverList.content.getChild(0)
-        if row <> invalid and row.getChildCount() > 0
-            m.serverList.setFocus(true)
-            return
-        end if
+    if m.serverRows.count() > 0
+        focusItem(0)
+        return
     end if
-    m.scanBg.setFocus(true)
+    m.scanButton.setFocus(true)
 end sub
 
-sub onItemFocused()
-    selection = m.serverList.rowItemFocused
-    m.focusedEntry = entryFromSelection(selection)
-end sub
+function focusedButtonIndex() as integer
+    for i = 0 to m.buttons.count() - 1
+        if m.buttons[i].hasFocus()
+            return i
+        end if
+    end for
+    return -1
+end function
 
-sub onItemSelected()
+sub activateItem(index as integer)
     if m.top.busy
         return
     end if
-    selection = m.serverList.rowItemSelected
-    node = nodeFromSelection(selection)
-    if node = invalid
-        return
-    end if
-    if node.kind = "saved" and node.entry <> invalid
-        m.top.selectedServer = node.entry
-    else if node.kind = "discovered" and node.hit <> invalid
-        m.top.selectedDiscovery = node.hit
+    item = m.serverRows[index]
+    if item.kind = "saved" and item.entry <> invalid
+        m.top.selectedServer = item.entry
+    else if item.kind = "discovered" and item.hit <> invalid
+        m.top.selectedDiscovery = item.hit
     end if
 end sub
-
-function nodeFromSelection(selection as dynamic) as dynamic
-    if selection = invalid or selection.count() < 2
-        return invalid
-    end if
-    content = m.serverList.content
-    if content = invalid
-        return invalid
-    end if
-    row = content.getChild(selection[0])
-    if row = invalid
-        return invalid
-    end if
-    return row.getChild(selection[1])
-end function
-
-function entryFromSelection(selection as dynamic) as dynamic
-    node = nodeFromSelection(selection)
-    if node = invalid or node.kind <> "saved"
-        return invalid
-    end if
-    return node.entry
-end function
 
 function onKeyEvent(key as string, press as boolean) as boolean
     if not press
@@ -162,52 +243,59 @@ function onKeyEvent(key as string, press as boolean) as boolean
         return true
     end if
 
+    buttonIndex = focusedButtonIndex()
+    itemIndex = focusedItemIndex()
+
     if key = "OK" or key = "play"
-        if m.scanBg.isInFocusChain()
+        if m.scanButton.hasFocus()
             if not m.top.busy
                 m.top.scanRequested = true
             end if
             return true
-        else if m.addBg.isInFocusChain()
+        else if m.addButton.hasFocus()
             m.top.addManualRequested = true
             return true
-        else if m.removeBg.isInFocusChain()
+        else if m.removeButton.hasFocus()
             if m.focusedEntry <> invalid
                 m.top.removeRequested = m.focusedEntry
             end if
             return true
-        else if m.backBg.isInFocusChain()
-            m.top.backRequested = true
+        else if itemIndex >= 0
+            activateItem(itemIndex)
             return true
         end if
+        return false
     end if
 
-    if key = "down"
-        if m.serverList.isInFocusChain()
-            m.scanBg.setFocus(true)
+    if itemIndex >= 0
+        if key = "up"
+            if itemIndex = 0
+                m.scanButton.setFocus(true)
+            else
+                focusItem(itemIndex - 1)
+            end if
+            return true
+        else if key = "down"
+            focusItem(itemIndex + 1)
             return true
         end if
-    else if key = "up"
-        if m.scanBg.isInFocusChain() or m.addBg.isInFocusChain() or m.removeBg.isInFocusChain()
-            focusDefault()
+        return key = "left" or key = "right"
+    end if
+
+    if buttonIndex >= 0
+        if key = "down"
+            if m.serverRows.count() > 0
+                focusItem(0)
+            end if
+            return true
+        else if key = "right" and buttonIndex < m.buttons.count() - 1
+            m.buttons[buttonIndex + 1].setFocus(true)
+            return true
+        else if key = "left" and buttonIndex > 0
+            m.buttons[buttonIndex - 1].setFocus(true)
             return true
         end if
-    else if key = "right"
-        if m.scanBg.isInFocusChain()
-            m.addBg.setFocus(true)
-            return true
-        else if m.addBg.isInFocusChain()
-            m.removeBg.setFocus(true)
-            return true
-        end if
-    else if key = "left"
-        if m.removeBg.isInFocusChain()
-            m.addBg.setFocus(true)
-            return true
-        else if m.addBg.isInFocusChain()
-            m.scanBg.setFocus(true)
-            return true
-        end if
+        return key = "up" or key = "left" or key = "right"
     end if
 
     return false

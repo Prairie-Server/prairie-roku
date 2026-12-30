@@ -1,4 +1,30 @@
+import "pkg:/source/lib/UrlUtils.bs"
+
 namespace Prairie.Artwork
+
+    ' Prairie returns artwork paths relative to the server ("/api/v2/..."), as
+    ' it does stream_url; join them to the server base. Absolute URLs (CDN,
+    ' TMDB) pass through. Mirrors resolveAssetUrl on Tizen/webOS.
+    function resolve(serverUrl as string, path as string) as string
+        trimmed = path.trim()
+        lower = LCase(trimmed)
+        if trimmed.len() = 0 or lower.startsWith("http://") or lower.startsWith("https://") or lower.startsWith("pkg:") or lower.startsWith("tmp:")
+            return trimmed
+        end if
+        if serverUrl.trim().len() = 0
+            return trimmed
+        end if
+        return Prairie.Url.joinUrl(serverUrl, trimmed)
+    end function
+
+    ' The signed-in server, published by MainScene on m.global for screens
+    ' that build artwork URLs; "" when there is none (or in unit tests).
+    function assetBase() as string
+        if m.global <> invalid and m.global.hasField("serverUrl")
+            return m.global.serverUrl
+        end if
+        return ""
+    end function
 
     ' Ordered best-first raster preference for X-Prairie-Image-Formats.
     ' Roku never advertises AVIF (SceneGraph Poster cannot decode it).
@@ -20,7 +46,7 @@ namespace Prairie.Artwork
     ' artwork URLs only (mirrors web artworkUrl.ts artworkWidthVariant).
     ' When width is 0, poster/logo paths default to w200 for TV grid density.
     function preferred(url as string, width = 0 as integer) as string
-        trimmed = url.trim()
+        trimmed = resolve(assetBase(), url)
         if trimmed.len() = 0
             return ""
         end if

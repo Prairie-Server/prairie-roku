@@ -1,0 +1,111 @@
+import "pkg:/source/lib/Theme.bs"
+
+sub init()
+    m.colors = Prairie.Theme.colors()
+    m.fill = m.top.findNode("fill")
+    m.hairline = m.top.findNode("hairline")
+    m.edge = m.top.findNode("edge")
+    m.labelText = m.top.findNode("labelText")
+    m.hintText = m.top.findNode("hintText")
+    m.valueText = m.top.findNode("valueText")
+    m.chevron = m.top.findNode("chevron")
+    m.labelText.font = prairieFont(24)
+    m.hintText.font = prairieFont(20)
+    m.valueText.font = prairieFont(21)
+    m.top.focusable = true
+    m.top.observeField("focusedChild", "paint")
+    layout()
+end sub
+
+' Padding 27 / 21; the value column is as wide as its text (at most 40%).
+sub layout()
+    width = m.top.rowWidth
+    padX = 27
+    padY = 21
+    right = width - padX
+    ' The chevron follows a value on rows that do something on OK.
+    showsChevron = m.top.actionable and m.top.value.len() > 0
+    m.chevron.visible = showsChevron
+    if showsChevron
+        right = right - 27 - 9
+    end if
+    m.valueText.text = m.top.value
+    m.valueText.width = 0
+    valueWidth = m.valueText.boundingRect().width
+    maxValue = Int(width * 0.4)
+    if valueWidth > maxValue
+        valueWidth = maxValue
+    end if
+    textRight = right
+    if m.top.value.len() > 0
+        textRight = right - valueWidth - 18
+    end if
+    textWidth = textRight - padX
+
+    m.labelText.text = m.top.label
+    m.labelText.width = textWidth
+    m.hintText.text = m.top.hint
+    m.hintText.width = textWidth
+    labelHeight = 33
+    hintHeight = 0
+    if m.top.hint.len() > 0
+        hintHeight = m.hintText.boundingRect().height
+    end if
+    contentHeight = labelHeight
+    if hintHeight > 0
+        contentHeight = labelHeight + 6 + hintHeight
+    end if
+    height = contentHeight + padY * 2
+    if height < 102
+        height = 102
+    end if
+    top = Int((height - contentHeight) / 2)
+    m.labelText.translation = [padX, top]
+    m.labelText.height = labelHeight
+    m.hintText.visible = hintHeight > 0
+    m.hintText.translation = [padX, top + labelHeight + 6]
+
+    m.valueText.width = valueWidth
+    m.valueText.height = height
+    m.valueText.translation = [right - valueWidth, 0]
+    m.chevron.translation = [width - padX - 27, Int((height - 27) / 2)]
+    for each node in [m.fill, m.hairline, m.edge]
+        node.width = width
+        node.height = height
+    end for
+    m.top.height = height
+    paint()
+end sub
+
+sub paint()
+    focused = m.top.hasFocus()
+    isOn = m.top.isOn
+    m.edge.visible = focused
+    m.hairline.visible = not focused
+    if focused
+        m.fill.blendColor = "0x6C4D19FF"
+        m.fill.opacity = 1
+        m.edge.blendColor = m.colors.ink
+        m.edge.opacity = 0.85
+        m.valueText.color = m.colors.ink
+    else if isOn
+        m.fill.blendColor = m.colors.amber
+        m.fill.opacity = 0.14
+        m.hairline.blendColor = m.colors.amber
+        m.hairline.opacity = 0.4
+        m.valueText.color = m.colors.amber
+    else
+        m.fill.blendColor = m.colors.bgElevated
+        m.fill.opacity = 0.72
+        m.hairline.blendColor = m.colors.ink
+        m.hairline.opacity = 0.1
+        m.valueText.color = m.colors.amber
+    end if
+    m.labelText.color = m.colors.ink
+    m.hintText.color = m.colors.muted
+    m.chevron.blendColor = m.colors.muted
+    m.chevron.opacity = 0.7
+    if focused
+        m.hintText.color = "0xF3EFE6D9"
+    end if
+end sub

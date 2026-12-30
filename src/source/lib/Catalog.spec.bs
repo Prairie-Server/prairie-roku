@@ -50,6 +50,19 @@ namespace tests
             m.assertEqual(Prairie.Catalog.itemsFromResponse("nope").count(), 0)
         end sub
 
+        @it("leaves ebooks out but counts them as read")
+        sub _()
+            page = Prairie.Catalog.pageFromResponse({
+                items: [{ content_id: "1", type: "movie" }, { content_id: "2", type: "ebook" }, { content_id: "3", type: "audiobook" }]
+            })
+            m.assertEqual(page.items.count(), 2)
+            m.assertEqual(page.items[1].content_id, "3")
+            m.assertEqual(page.read, 3)
+            m.assertTrue(Prairie.Catalog.isEbook({ type: "Ebooks" }))
+            m.assertFalse(Prairie.Catalog.isEbook({ title: "No type" }))
+            m.assertFalse(Prairie.Catalog.isEbook("ebook"))
+        end sub
+
         @it("builds a catalog page with pagination metadata")
         sub _()
             page = Prairie.Catalog.pageFromResponse({
@@ -143,8 +156,8 @@ namespace tests
             m.assertEqual(Prairie.Catalog.normalizeUserRating(6), 0)
             m.assertEqual(Prairie.Catalog.normalizeUserRating(2.5), 0)
             m.assertEqual(Prairie.Catalog.normalizeUserRating("3"), 0)
-            m.assertEqual(Prairie.Catalog.formatUserRating(4), "★ Rated 4/5")
-            m.assertEqual(Prairie.Catalog.formatUserRating(0), "☆ Rate")
+            m.assertEqual(Prairie.Catalog.formatUserRating(4), "Rated 4/5")
+            m.assertEqual(Prairie.Catalog.formatUserRating(0), "Rate")
         end sub
 
         @it("maps dialog indexes to ratings")
@@ -184,6 +197,15 @@ namespace tests
             m.assertEqual(Prairie.Catalog.episodeCardTitle({ episode_number: 2 }, 3), "S03E02")
             m.assertEqual(Prairie.Catalog.episodeCardTitle({ title: "Special" }), "Special")
             m.assertEqual(Prairie.Catalog.episodeCardTitle({}), "Episode")
+        end sub
+
+        @it("numbers episode tiles without the season")
+        sub _()
+            m.assertEqual(Prairie.Catalog.episodeTileTitle({ season_number: 1, episode_number: 2, title: "Pilot" }), "2. Pilot")
+            m.assertEqual(Prairie.Catalog.episodeTileTitle({ episode_number: 12, title: "Episode 12" }), "Episode 12")
+            m.assertEqual(Prairie.Catalog.episodeTileTitle({ episode_number: 2 }), "Episode 2")
+            m.assertEqual(Prairie.Catalog.episodeTileTitle({ title: "Special" }), "Special")
+            m.assertEqual(Prairie.Catalog.episodeTileTitle({}), "Episode")
         end sub
 
         @it("formats air date and runtime")

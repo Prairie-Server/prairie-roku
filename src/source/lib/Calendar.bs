@@ -87,7 +87,7 @@ namespace Prairie.Calendar
         return (h + 6) mod 7
     end function
 
-    ' "Today", "Tomorrow", else "Wed, Nov 5".
+    ' "Today", "Tomorrow", else "Wednesday, Nov 5".
     function dayLabel(dateText as dynamic, todayText as string) as string
         date = parseDate(dateText)
         if date = invalid
@@ -102,7 +102,7 @@ namespace Prairie.Calendar
                 return "Tomorrow"
             end if
         end if
-        weekdays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+        weekdays = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
         months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
         return weekdays[dayOfWeek(date)] + ", " + months[date.month - 1] + " " + date.day.toStr()
     end function
@@ -120,6 +120,33 @@ namespace Prairie.Calendar
             return "FINALE"
         end if
         return ""
+    end function
+
+    ' The card's badge labels in the server's order (PREMIERE, NEW SEASON,
+    ' FINALE); badges without a label (a movie's digital release) are left out.
+    function badgeLabels(event as object) as object
+        labels = []
+        if type(event.badges) = "roArray"
+            for each badge in event.badges
+                label = badgeLabel(badge)
+                if label.len() > 0
+                    labels.push(label)
+                end if
+            end for
+        end if
+        return labels
+    end function
+
+    ' The card subtitle: "S02E01 · Episode title", or whichever part is known.
+    function episodeLabel(event as object) as string
+        parts = []
+        if event.season_number <> invalid and event.episode_number <> invalid
+            parts.push("S" + pad2(event.season_number as integer) + "E" + pad2(event.episode_number as integer))
+        end if
+        if event.episode_title <> invalid and (event.episode_title as string).trim().len() > 0
+            parts.push((event.episode_title as string).trim())
+        end if
+        return parts.join(" · ")
     end function
 
     ' "S5 · E14 · PREMIERE" / "Season 2 · NEW SEASON" / "FINALE".
@@ -164,7 +191,9 @@ namespace Prairie.Calendar
     end function
 
     ' Screen rows { id, title, items } (one per day with events); each item is
-    ' a card { content_id, title, poster_url, caption }.
+    ' a card { content_id, title, poster_url, caption, card_title, subtitle,
+    ' badges }: title folds the caption in; card_title, subtitle and badges
+    ' are what the card shows.
     function rowsFromResponse(data as dynamic, todayText as string) as object
         rows = []
         if data = invalid or type(data) <> "roAssociativeArray" or type(data.events) <> "roArray"
@@ -190,7 +219,16 @@ namespace Prairie.Calendar
                             if event.poster_url <> invalid
                                 poster = event.poster_url as string
                             end if
-                            items.push({ content_id: target, title: label, poster_url: poster, caption: caption, watched: event.watched = true })
+                            items.push({
+                                content_id: target,
+                                title: label,
+                                poster_url: poster,
+                                caption: caption,
+                                card_title: title,
+                                subtitle: episodeLabel(event),
+                                badges: badgeLabels(event),
+                                watched: event.watched = true
+                            })
                         end if
                     end if
                 end for

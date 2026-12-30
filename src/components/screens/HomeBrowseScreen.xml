@@ -1,4 +1,13 @@
 <?xml version="1.0" encoding="utf-8" ?>
+<!--
+  Home, as on Tizen/webOS (screens/home_screen.dart, widgets/home_hero.dart,
+  widgets/media_row.dart) at 1.5x: the nav bar, a hero for the featured
+  section (backdrop, shades, eyebrow, title, subtitle, overview, More Info /
+  Prev / Next), then the rows. The focused row stays at the top of the rows
+  (fixedFocus), so focus never leaves the screen; moving below the first row
+  slides the hero away and returning to it brings the hero back. The hero is
+  420 tall so the whole first row fits beneath it.
+-->
 <component name="HomeBrowseScreen" extends="Group">
     <interface>
         <field id="sections" type="array" />
@@ -18,51 +27,47 @@
         <function name="focusDefault" />
     </interface>
     <script type="text/brightscript" uri="HomeBrowseScreen.bs" />
+    <script type="text/brightscript" uri="pkg:/components/Fonts.bs" />
     <children>
-        <Rectangle id="backdrop" width="1920" height="1080" color="0x141820FF" />
-        <Label
-            id="brand"
-            text="Prairie"
-            translation="[80, 44]"
-            font="font:MediumBoldSystemFont"
-            color="0xE0A84AFF"
-        />
-        <TopNav id="topNav" translation="[300, 36]" />
-        <Label
-            id="profileLabel"
-            text=""
-            translation="[80, 110]"
-            color="0x9AA3B2FF"
-            font="font:SmallSystemFont"
-        />
-        <Label
-            id="errorLabel"
-            text=""
-            translation="[80, 150]"
-            width="1400"
-            color="0xE07070FF"
-            font="font:SmallSystemFont"
-        />
+        <Poster id="backdrop" uri="pkg:/images/ui/page-bg.png" width="1920" height="1080" />
+
+        <Group id="hero" translation="[0, 108]" visible="false">
+            <Rectangle id="heroBase" width="1920" height="420" color="0x1C2430FF" />
+            <Poster id="heroArt" width="1920" height="420" loadDisplayMode="scaleToZoom" />
+            <Poster uri="pkg:/images/ui/hero-shade-left.png" width="1920" height="420" loadDisplayMode="scaleToFill" />
+            <Poster uri="pkg:/images/ui/hero-shade-bottom.png" width="1920" height="420" loadDisplayMode="scaleToFill" />
+            <LayoutGroup id="heroText" translation="[36, 384]" layoutDirection="vert" vertAlignment="bottom" itemSpacings="[12, 12, 12, 24]">
+                <Label id="heroEyebrow" color="0xE0A84AFF" />
+                <Label id="heroTitle" width="1104" wrap="true" maxLines="2" color="0xF3EFE6FF" />
+                <Label id="heroSubtitle" width="1104" color="0xF3EFE6E0" />
+                <Label id="heroOverview" width="1104" wrap="true" maxLines="2" lineSpacing="8" color="0x9AA3B2FF" />
+                <LayoutGroup id="heroButtons" layoutDirection="horiz" itemSpacings="[18]" />
+            </LayoutGroup>
+        </Group>
+
+        <Label id="errorLabel" text="" translation="[36, 132]" width="1848" color="0xE07070FF" />
+        <Label id="emptyLabel" text="Nothing here yet" translation="[0, 520]" width="1920" horizAlign="center" color="0x9AA3B2FF" visible="false" />
+
         <RowList
             id="rails"
-            translation="[60, 230]"
-            itemComponentName="PosterCard"
-            itemSize="[1800, 360]"
-            rowItemSize="[[200, 340]]"
-            numRows="2"
-            itemSpacing="[0, 70]"
-            rowItemSpacing="[[32, 0]]"
+            translation="[24, 144]"
+            itemComponentName="HomeCard"
+            itemSize="[1872, 462]"
+            numRows="3"
+            itemSpacing="[0, 96]"
             showRowLabel="[true]"
-            rowLabelOffset="[[0, 16]]"
+            rowLabelOffset="[[12, 18]]"
+            rowLabelColor="0xF3EFE6FF"
             drawFocusFeedback="false"
+            vertFocusAnimationStyle="fixedFocus"
+            rowFocusAnimationStyle="floatingFocus"
         />
-        <Label
-            id="hint"
-            text="OK opens item · Up for the menu · ★ Options · Back Sign out"
-            translation="[80, 1010]"
-            width="1600"
-            color="0x9AA3B2FF"
-            font="font:SmallSystemFont"
-        />
+
+        <TopNav id="topNav" />
+
+        <Animation id="heroMotion" duration="0.2" easeFunction="outQuad">
+            <Vector2DFieldInterpolator id="railsMotion" fieldToInterp="rails.translation" key="[0.0, 1.0]" />
+            <FloatFieldInterpolator id="heroFade" fieldToInterp="hero.opacity" key="[0.0, 1.0]" />
+        </Animation>
     </children>
 </component>

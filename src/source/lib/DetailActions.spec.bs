@@ -1,0 +1,124 @@
+namespace tests
+    @suite("Prairie.DetailActions")
+    class DetailActionsSuite extends rooibos.BaseTestSuite
+
+        @describe("paths")
+        @it("builds favourite, watchlist and collection paths")
+        sub _()
+            m.assertEqual(Prairie.DetailActions.favoritePath("a/b"), "/api/v2/favorites/a%2Fb")
+            m.assertEqual(Prairie.DetailActions.watchlistPath("c1"), "/api/v2/watchlist/c1")
+            m.assertEqual(Prairie.DetailActions.collectionsCapabilitiesPath(), "/api/v2/collections/capabilities")
+            m.assertEqual(Prairie.DetailActions.collectionsListPath("c1", true), "/api/v2/collections?contains_item=c1")
+            m.assertEqual(Prairie.DetailActions.collectionsListPath("c1", false), "/api/v2/collections")
+            m.assertEqual(Prairie.DetailActions.collectionsPath(), "/api/v2/collections")
+            m.assertEqual(Prairie.DetailActions.collectionItemPath("7", "c1"), "/api/v2/collections/7/items/c1")
+            body = ParseJson(Prairie.DetailActions.newCollectionBody("  Faves "))
+            m.assertEqual(body.name, "Faves")
+            m.assertEqual(body.collection_type, "manual")
+        end sub
+
+        @describe("collections")
+        @it("keeps the profile's manual collections")
+        sub _()
+            data = { items: [
+                    { id: 1, title: "Mine", collection_type: "manual", creator_profile_id: "p1", contains: true },
+                    { id: 2, name: "Shared", creator_profile_id: invalid },
+                    { id: 3, title: "Library", library_id: "lib" },
+                    { id: 4, title: "Smart", collection_type: "smart" },
+                    { id: 5, title: "Theirs", creator_profile_id: "p2" },
+                    "bad"
+                ] }
+            kept = Prairie.DetailActions.editableCollections(data, true, "p1")
+            m.assertEqual(kept.count(), 2)
+            m.assertEqual(kept[0].id, "1")
+            m.assertTrue(kept[0].contains)
+            m.assertEqual(kept[1].title, "Shared")
+            m.assertFalse(kept[1].contains)
+            m.assertEqual(Prairie.DetailActions.editableCollections(data, false, "p1").count(), 0)
+            m.assertEqual(Prairie.DetailActions.editableCollections(invalid, true, "p1").count(), 0)
+            m.assertEqual(Prairie.DetailActions.collectionTitle({}), "Collection")
+        end sub
+
+        @describe("versions")
+        @it("labels versions and summarises the one that plays")
+        sub _()
+            uhd = { file_id: "11", resolution: "2160p", codec_video: "hevc", hdr: true, container: "mkv", codec_audio: "eac3", duration: 6720 }
+            m.assertEqual(Prairie.DetailActions.versionLabel(uhd), "2160p · hevc · HDR · mkv")
+            m.assertEqual(Prairie.DetailActions.versionLabel({ file_id: 9 }), "File 9")
+            m.assertEqual(Prairie.DetailActions.technicalSummary(uhd), "MKV · 2160p · HEVC · EAC3 audio · 1h 52m")
+            m.assertEqual(Prairie.DetailActions.technicalSummary({ duration_seconds: 2700 }), "45m")
+            m.assertEqual(Prairie.DetailActions.technicalSummary(invalid), "")
+            versions = [{ file_id: 10 }, uhd]
+            m.assertEqual(Prairie.DetailActions.versionFor(versions, 11).resolution, "2160p")
+            m.assertEqual(Prairie.DetailActions.versionFor(versions, "10").file_id, 10)
+            m.assertEqual(Prairie.DetailActions.versionFor(versions, invalid).file_id, 10)
+            m.assertInvalid(Prairie.DetailActions.versionFor([], 1))
+        end sub
+
+        @describe("subtitles")
+        @it("labels tracks and spots unsupported ones")
+        sub _()
+            m.assertEqual(Prairie.DetailActions.subtitleLabel({ language: "spa", title: "Latin", forced: true, external: true }, 0), "Spanish · Latin (Forced, External)")
+            m.assertEqual(Prairie.DetailActions.subtitleLabel({ hearing_impaired: true }, 2), "Subtitle 3 (HI)")
+            m.assertEqual(Prairie.DetailActions.subtitleLabel({ language: "tur", title: "tr--forced--", forced: true }, 0), "Turkish (Forced)")
+            m.assertEqual(Prairie.DetailActions.subtitleLabel({ language: "eng", title: "English [CC]" }, 0), "English [CC]")
+            m.assertEqual(Prairie.DetailActions.subtitleLabel({ language: "eng", title: "en" }, 0), "English")
+            m.assertEqual(Prairie.DetailActions.subtitleLabel({ language: "deu", title: "Deutsch" }, 0), "German · Deutsch")
+            m.assertTrue(Prairie.DetailActions.isUnplayableSubtitle({ unplayable: true }))
+            m.assertFalse(Prairie.DetailActions.isUnplayableSubtitle({ unplayable: false }))
+            m.assertTrue(Prairie.DetailActions.isUnplayableSubtitle({ codec: "" }))
+            m.assertFalse(Prairie.DetailActions.isUnplayableSubtitle({ external: true }))
+            m.assertFalse(Prairie.DetailActions.isUnplayableSubtitle({ codec: "subrip" }))
+        end sub
+
+        @describe("pickers")
+        @it("builds audio, subtitle and collection rows")
+        sub _()
+            tracks = [{ language: "eng", codec: "aac" }, { language: "fra", codec: "ac3" }]
+            audio = Prairie.DetailActions.audioChoices(tracks)
+            m.assertEqual(audio.count(), 3)
+            m.assertEqual(audio[0].value, -1)
+            m.assertEqual(audio[2].value, 1)
+            m.assertEqual(Prairie.DetailActions.audioChoiceLabel(tracks, -1), "Auto")
+            m.assertEqual(Prairie.DetailActions.audioChoiceLabel(tracks, 1), audio[2].label)
+            m.assertEqual(Prairie.DetailActions.audioChoices(invalid).count(), 1)
+
+            subs = [{ language: "eng", codec: "subrip" }, { language: "spa", unplayable: true }, { codec: "srt" }]
+            rows = Prairie.DetailActions.subtitleChoices(subs)
+            m.assertEqual(rows.count(), 4)
+            m.assertEqual(rows[0].value, "")
+            m.assertEqual(rows[1].value, "auto")
+            m.assertEqual(rows[2].label, "English")
+            m.assertTrue(rows[2].enabled)
+            m.assertEqual(rows[3].label, "Spanish — Unsupported format")
+            m.assertFalse(rows[3].enabled)
+            m.assertEqual(Prairie.DetailActions.subtitleChoiceLabel(subs, invalid), "Auto")
+            m.assertEqual(Prairie.DetailActions.subtitleChoiceLabel(subs, "auto"), "Auto")
+            m.assertEqual(Prairie.DetailActions.subtitleChoiceLabel(subs, ""), "Off")
+            m.assertEqual(Prairie.DetailActions.subtitleChoiceLabel(subs, "eng"), "English")
+            m.assertEqual(Prairie.DetailActions.subtitleChoiceLabel(invalid, "fra"), "French")
+
+            picks = Prairie.DetailActions.collectionChoices([{ id: "1", title: "Mine", contains: true }, { id: "2", title: "Other", contains: false }])
+            labels = Prairie.DetailActions.rowLabels(picks)
+            m.assertEqual(labels.count(), 3)
+            m.assertEqual(labels[0], "New collection…")
+            m.assertEqual(labels[1], "Remove from “Mine”")
+            m.assertEqual(labels[2], "Other")
+            m.assertTrue(picks[1].contains)
+        end sub
+
+        @describe("detail state")
+        @it("reads favourite, watchlist and the preferred file")
+        sub _()
+            detail = { user_state: { is_favorite: true, in_watchlist: false }, user_data: { last_file_id: 8 }, versions: [{ file_id: 7 }, { file_id: 8 }] }
+            m.assertTrue(Prairie.DetailActions.isFavorite(detail))
+            m.assertFalse(Prairie.DetailActions.inWatchlist(detail))
+            m.assertTrue(Prairie.DetailActions.inWatchlist({ user_state: { in_watchlist: true } }))
+            m.assertFalse(Prairie.DetailActions.isFavorite(invalid))
+            m.assertEqual(Prairie.DetailActions.preferredFileId(detail), 8)
+            m.assertEqual(Prairie.DetailActions.preferredFileId({ versions: [{ file_id: 7 }] }), 7)
+            m.assertInvalid(Prairie.DetailActions.preferredFileId({ versions: [] }))
+        end sub
+
+    end class
+end namespace

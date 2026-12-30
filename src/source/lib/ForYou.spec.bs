@@ -33,6 +33,7 @@ namespace tests
             m.assertEqual(rows[0].items.count(), 20)
             m.assertEqual(Prairie.ForYou.rowsFromResponses(invalid, { items: "x" }).count(), 0)
             m.assertInvalid(Prairie.ForYou.rowFrom({ items: "x" }, "x"))
+            m.assertInvalid(Prairie.ForYou.rowFrom({ items: [{ content_id: "1", type: "ebook" }] }, "x"))
         end sub
 
     end class

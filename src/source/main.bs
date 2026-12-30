@@ -7,7 +7,9 @@ sub main(_args as dynamic)
     screen.setMessagePort(port)
     scene = screen.CreateScene("MainScene")
     screen.show()
-    scene.setFocus(true)
+    ' The scene's init() already focused the first screen's default control;
+    ' scene.setFocus(true) here would take focus from it and leave the d-pad dead.
+    scene.callFunc("focusCurrentScreen")
 
     while true
         msg = wait(0, port)

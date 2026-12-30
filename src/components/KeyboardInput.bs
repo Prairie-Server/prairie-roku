@@ -1,0 +1,53 @@
+' On-screen keyboard for text fields. A TextEditBox only displays text;
+' Roku has no way to type into one directly, so OK on a field opens the system
+' StandardKeyboardDialog and the entered text is written back to the field.
+'
+' Include this script in a component and define in that component:
+'   sub keyboardEntered(field as object) - called after OK writes the text.
+
+sub openKeyboard(field as object, title as string)
+    dialog = CreateObject("roSGNode", "StandardKeyboardDialog")
+    dialog.title = title
+    dialog.text = field.text
+    dialog.buttons = ["OK", "Cancel"]
+    editBox = dialog.textEditBox
+    if editBox <> invalid
+        editBox.secureMode = field.secureMode
+        editBox.hintText = field.hintText
+        editBox.maxTextLength = field.maxTextLength
+    end if
+    dialog.observeFieldScoped("buttonSelected", "onKeyboardButtonSelected")
+    dialog.observeFieldScoped("wasClosed", "onKeyboardClosed")
+    m.keyboardTarget = field
+    m.top.getScene().dialog = dialog
+end sub
+
+' OK writes the text back at once, so it does not matter whether the dialog
+' reports the button or its closing first.
+sub onKeyboardButtonSelected(event as object)
+    dialog = event.getRoSGNode()
+    target = m.keyboardTarget
+    if target = invalid
+        dialog.close = true
+        return
+    end if
+    m.keyboardTarget = invalid
+    accepted = event.getData() = 0
+    if accepted
+        target.text = dialog.text
+    end if
+    dialog.close = true
+    target.setFocus(true)
+    if accepted
+        keyboardEntered(target)
+    end if
+end sub
+
+' Closed without a button (Back): focus returns to the field.
+sub onKeyboardClosed(_event as object)
+    target = m.keyboardTarget
+    m.keyboardTarget = invalid
+    if target <> invalid
+        target.setFocus(true)
+    end if
+end sub

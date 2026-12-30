@@ -31,10 +31,11 @@ namespace Prairie.Nav
     end function
 
     ' Fixed top bar: Search, Home, one entry per library type the profile can
-    ' see, For You, Calendar, then Live TV when the server has channels. Each
+    ' see, For You, Discover while the server takes requests, Calendar, then
+    ' Live TV when the server has channels. Each
     ' library-type entry carries its matching libraries. There is no menu
     ' editor or pinning.
-    function topEntries(libraries as object, hasLiveTv as boolean) as object
+    function topEntries(libraries as object, hasLiveTv as boolean, requestsEnabled = false as boolean) as object
         entries = [
             { id: "search", label: "Search", libraries: [] },
             { id: "home", label: "Home", libraries: [] }
@@ -59,6 +60,9 @@ namespace Prairie.Nav
             end if
         end for
         entries.push({ id: "foryou", label: "For You", libraries: [] })
+        if requestsEnabled
+            entries.push({ id: "requests", label: "Discover", libraries: [] })
+        end if
         entries.push({ id: "calendar", label: "Calendar", libraries: [] })
         if hasLiveTv
             entries.push({ id: "livetv", label: "Live TV", libraries: [] })
@@ -79,31 +83,28 @@ namespace Prairie.Nav
     end function
 
     ' Profile menu rows Roku has, in the shared order (Switch Profile,
-    ' History, Requests, Settings, Switch Server, Sign Out). Requests shows
-    ' only while the server enables it. Roku has no History or Watch Party
-    ' page, and Watchlist/Favorites are not menu rows.
-    function profileMenuEntries(requestsEnabled = false as boolean) as object
-        entries = [{ id: "switchProfile", label: "Switch Profile" }]
-        if requestsEnabled
-            entries.push({ id: "requests", label: "Requests" })
-        end if
-        entries.push({ id: "settings", label: "Settings" })
-        entries.push({ id: "switchServer", label: "Switch Server" })
-        entries.push({ id: "signOut", label: "Sign Out" })
-        return entries
+    ' History, Settings, Switch Server, Sign Out). Roku has no History or
+    ' Watch Party page, and Watchlist/Favorites are not menu rows.
+    function profileMenuEntries() as object
+        return [
+            { id: "switchProfile", label: "Switch Profile" },
+            { id: "settings", label: "Settings" },
+            { id: "switchServer", label: "Switch Server" },
+            { id: "signOut", label: "Sign Out" }
+        ]
     end function
 
-    function profileMenuLabels(requestsEnabled = false as boolean) as object
+    function profileMenuLabels() as object
         labels = []
-        for each entry in profileMenuEntries(requestsEnabled)
+        for each entry in profileMenuEntries()
             labels.push(entry.label)
         end for
         return labels
     end function
 
     ' Menu row id for a Dialog buttonSelected index; "" when out of range.
-    function profileMenuIdAt(index as integer, requestsEnabled = false as boolean) as string
-        entries = profileMenuEntries(requestsEnabled)
+    function profileMenuIdAt(index as integer) as string
+        entries = profileMenuEntries()
         if index < 0 or index >= entries.count()
             return ""
         end if

@@ -1,0 +1,90 @@
+namespace Prairie.UpNext
+
+    ' Up Next, as on Tizen/webOS (player_screen.dart _updateUpNext,
+    ' playback_markers.dart autoplayRegionStart, playback_skip_settings.dart).
+
+    function countdownSeconds() as integer
+        return 10
+    end function
+
+    ' GET /api/v2/settings/values/effective for the autoplay keys (repeated
+    ' keys= parameters: v2 reads a comma as part of the key name).
+    function settingsPath() as string
+        return "/api/v2/settings/values/effective?keys=playback.auto_play_next&keys=playback.auto_play_next_preview"
+    end function
+
+    function defaultSettings() as object
+        return { autoPlayNext: true, autoPlayNextPreview: false }
+    end function
+
+    ' {autoPlayNext, autoPlayNextPreview} from the effective values
+    ' ({items: [{key, value}]}); a missing or non-boolean value keeps its default.
+    function settingsFromResponse(data as dynamic) as object
+        settings = defaultSettings()
+        if type(data) <> "roAssociativeArray" or type(data.items) <> "roArray"
+            return settings
+        end if
+        for each item in data.items
+            if type(item) = "roAssociativeArray" and isBoolean(item.value) and (type(item.key) = "roString" or type(item.key) = "String")
+                keyName = item.key as string
+                if keyName = "playback.auto_play_next"
+                    settings.autoPlayNext = item.value
+                else if keyName = "playback.auto_play_next_preview"
+                    settings.autoPlayNextPreview = item.value
+                end if
+            end if
+        end for
+        return settings
+    end function
+
+    function isBoolean(value as dynamic) as boolean
+        kind = type(value)
+        return kind = "roBoolean" or kind = "Boolean"
+    end function
+
+    ' Where Up Next appears: the start of the run of credits (and previews,
+    ' when allowed) that reaches the end of the file (1 s slack), else one
+    ' countdown before the end. segments is a Markers timeline
+    ' ([{kind, start, end}] in time order). -1 without a duration.
+    function regionStart(segments as dynamic, durationSeconds as float, allowPreview as boolean) as float
+        if durationSeconds <= 0
+            return -1.0
+        end if
+        start = durationSeconds
+        if type(segments) = "roArray"
+            for i = segments.count() - 1 to 0 step -1
+                segment = segments[i]
+                if type(segment) = "roAssociativeArray"
+                    kind = segment.kind
+                    if kind = "credits" or (allowPreview and kind = "preview")
+                        if (segment["end"] as float) >= start - 1 and (segment.start as float) < start
+                            start = segment.start as float
+                        end if
+                    end if
+                end if
+            end for
+        end if
+        if start < durationSeconds
+            return start
+        end if
+        fallback = durationSeconds - countdownSeconds()
+        if fallback < 0
+            return 0.0
+        end if
+        return fallback
+    end function
+
+    ' "UP NEXT IN 7s · S1 · E4", or "UP NEXT · S1 · E4" without a countdown
+    ' (secondsLeft < 0).
+    function eyebrow(secondsLeft as integer, code as string) as string
+        head = "UP NEXT"
+        if secondsLeft >= 0
+            head = "UP NEXT IN " + secondsLeft.toStr() + "s"
+        end if
+        if code.len() = 0
+            return head
+        end if
+        return head + " · " + code
+    end function
+
+end namespace

@@ -1,3 +1,5 @@
+import "pkg:/source/lib/Catalog.bs"
+
 namespace Prairie.Libraries
 
     function librariesPath() as string
@@ -22,7 +24,7 @@ namespace Prairie.Libraries
 
         libraries = []
         for each entry in raw
-            if type(entry) = "roAssociativeArray"
+            if type(entry) = "roAssociativeArray" and not Prairie.Catalog.isEbook(entry)
                 libraries.push(normalizeLibrary(entry))
             end if
         end for

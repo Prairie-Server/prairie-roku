@@ -11,7 +11,7 @@ sub init()
     m.caption = m.top.findNode("caption")
     m.watchedBadge = m.top.findNode("watchedBadge")
     m.top.findNode("watchedBadgeBg").color = colors.amber
-    m.top.findNode("watchedBadgeMark").color = colors.bg
+    m.top.findNode("watchedBadgeMark").blendColor = colors.bg
     m.content = invalid
     m.tile.color = colors.bgSoft
     m.exploreLabel.color = colors.ink

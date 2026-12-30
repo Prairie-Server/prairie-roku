@@ -1,0 +1,87 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!--
+  RowList item for Home rows, matching the Tizen/webOS PosterCard,
+  LandscapeCard and ExploreAllCard (widgets/*.dart) at 1.5x:
+
+  - poster:    210 x 438 card, 2:3 art (210 x 315) with round top corners,
+               title (2 lines) and subtitle below, watched / favourite
+               badges, progress bar on the art.
+  - landscape: 420 x 402 card, 16:9 art (420 x 236), subtitle, title (1 line)
+               and "time left" below, Watched pill, progress bar.
+  - explore:   "Explore all" with a circled arrow, shaped like its row.
+
+  Focus: scale 1.05, a 3 px white outline (90%) and a soft drop shadow.
+  itemContent fields: cardKind, title, subtitle, meta, hdPosterUrl, progress
+  (-1 = none), watched, favorite.
+-->
+<component name="HomeCard" extends="Group">
+    <interface>
+        <field id="itemContent" type="node" onChange="onItemContent" />
+        <field id="width" type="float" onChange="onLayout" />
+        <field id="height" type="float" onChange="onLayout" />
+        <field id="focusPercent" type="float" onChange="onFocusChange" />
+        <field id="rowFocusPercent" type="float" onChange="onFocusChange" />
+        <field id="rowListHasFocus" type="bool" onChange="onFocusChange" />
+        <!-- Set by MarkupGrid when the card is a grid cell. -->
+        <field id="gridHasFocus" type="bool" onChange="onFocusChange" />
+    </interface>
+    <script type="text/brightscript" uri="HomeCard.bs" />
+    <script type="text/brightscript" uri="pkg:/components/Fonts.bs" />
+    <children>
+        <Group id="lift">
+            <Poster id="shadow" uri="pkg:/images/ui/shadow-r24.9.png" opacity="0" />
+            <Poster id="fill" uri="pkg:/images/ui/fill-r24.9.png" blendColor="0x222B38FF" opacity="0.72" />
+
+            <Rectangle id="artBase" color="0x10151CFF" visible="false" />
+            <Poster id="fallbackIcon" width="42" height="42" blendColor="0x9AA3B2FF" />
+            <MaskGroup id="artMask" maskUri="pkg:/images/ui/mask-poster.png">
+                <Poster id="art" loadDisplayMode="scaleToZoom" />
+                <Rectangle id="focusShade" color="0x0A0C10FF" opacity="0" />
+            </MaskGroup>
+            <Poster id="playIcon" uri="pkg:/images/icons/play.png" width="54" height="54" blendColor="0xFFFFFFFF" opacity="0" />
+
+            <Rectangle id="progressTrack" height="6" color="0x000000FF" opacity="0.45" visible="false" />
+            <Rectangle id="progressBar" height="6" color="0xE0A84AFF" visible="false" />
+
+            <Group id="watchedBadge" visible="false">
+                <Poster uri="pkg:/images/icons/circle.png" width="33" height="33" blendColor="0x000000FF" opacity="0.54" />
+                <Poster uri="pkg:/images/icons/tick.png" translation="[6, 6]" width="21" height="21" blendColor="0xE0A84AFF" />
+            </Group>
+            <Group id="favoriteBadge" visible="false">
+                <Poster uri="pkg:/images/icons/circle.png" width="33" height="33" blendColor="0x000000FF" opacity="0.54" />
+                <Poster uri="pkg:/images/icons/heart.png" translation="[6, 6]" width="21" height="21" blendColor="0xE0A84AFF" />
+            </Group>
+            <Group id="watchedPill" visible="false">
+                <Poster id="watchedPillBg" uri="pkg:/images/ui/fill-r15.9.png" width="114" height="33" blendColor="0x0A0C10FF" opacity="0.72" />
+                <Label id="watchedPillLabel" text="Watched" width="114" height="33" horizAlign="center" vertAlign="center" color="0xE0A84AFF" />
+            </Group>
+
+            <LayoutGroup id="caption" layoutDirection="vert" itemSpacings="[3, 2]">
+                <Label id="lineA" color="0xF3EFE6FF" />
+                <Label id="lineB" color="0x9AA3B2FF" />
+                <Label id="lineC" color="0x9AA3B2FF" />
+            </LayoutGroup>
+
+            <Group id="explore" visible="false">
+                <Poster id="exploreCircle" uri="pkg:/images/icons/circle.png" width="72" height="72" blendColor="0x000000FF" opacity="0.26" />
+                <Poster id="exploreArrow" uri="pkg:/images/icons/arrow-right.png" width="42" height="42" blendColor="0xE0A84AFF" />
+                <Label id="exploreLabel" text="Explore all" horizAlign="center" color="0xF3EFE6FF" />
+            </Group>
+
+            <Poster id="outline" uri="pkg:/images/ui/outline-r24.9.png" blendColor="0xFFFFFFFF" opacity="0" />
+        </Group>
+
+        <!-- cast: a round photo in an amber ring on focus, name and character. -->
+        <Group id="cast" visible="false">
+            <Poster id="castRing" uri="pkg:/images/icons/circle.png" width="153" height="153" blendColor="0xE0A84AFF" visible="false" />
+            <Poster id="castBack" uri="pkg:/images/icons/circle.png" translation="[4.5, 4.5]" width="144" height="144" blendColor="0x141820FF" />
+            <Poster id="castBase" uri="pkg:/images/icons/circle.png" translation="[9, 9]" width="135" height="135" blendColor="0x1C2430FF" />
+            <Poster id="castIcon" uri="pkg:/images/icons/person.png" translation="[56, 56]" width="41" height="41" blendColor="0x9AA3B2FF" />
+            <MaskGroup id="castMask" maskUri="pkg:/images/icons/circle.png" maskSize="[135, 135]" translation="[9, 9]">
+                <Poster id="castPhoto" width="135" height="135" loadDisplayMode="scaleToZoom" />
+            </MaskGroup>
+            <Label id="castName" translation="[0, 165]" horizAlign="center" color="0xF3EFE6FF" />
+            <Label id="castRole" translation="[0, 192]" horizAlign="center" color="0x9AA3B2FF" />
+        </Group>
+    </children>
+</component>

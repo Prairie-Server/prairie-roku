@@ -41,6 +41,8 @@ sub initFeatures()
     m.seasonPicker = invalid
     m.brandCache = {}
     m.hubRows = []
+    m.hubMine = []
+    m.hubReady = false
     m.hubBrands = {}
     m.brandLookup = {}
     m.brandDialog = invalid
@@ -188,6 +190,10 @@ sub onSideResponse(event as object)
         applyRequestsSearch(response)
     else if kind = "requestCreate"
         applyRequestCreate(response)
+    else if kind = "requestCancel"
+        applyRequestCancel(response)
+    else if kind = "requestsMine"
+        applyRequestsMine(response)
     else if kind = "brandBrowse"
         applyRequestsBrandPage(response)
     else if kind.left(7) = "brands:"
@@ -202,6 +208,28 @@ sub onSideResponse(event as object)
         applyForYouRows(response)
     else if kind = "calendar"
         applyCalendar(response)
+    else if kind = "playerTrickplay"
+        applyPlayerTrickplayResponse(response)
+    else if kind = "playerSettings"
+        applyPlayerSettings(response)
+    else if kind = "seriesSeasons"
+        applySeriesSeasons(response)
+    else if kind.left(15) = "seriesEpisodes:"
+        applySeriesEpisodes(kind.mid(15), response)
+    else if kind = "playerEpisodeWatch"
+        applyEpisodeWatchResponse(response)
+    else if kind = "detailWatch"
+        applyDetailWatch(response)
+    else if kind = "detailCollectionsCaps"
+        applyDetailCollectionsCaps(response)
+    else if kind.left(11) = "detailFlag:"
+        applyDetailFlag(kind.mid(11), response)
+    else if kind = "detailCollections"
+        applyDetailCollections(response)
+    else if kind = "detailCollectionCreate"
+        applyDetailCollectionCreate(response)
+    else if kind = "detailCollectionItem"
+        applyDetailCollectionItem(response)
     end if
 end sub
 
@@ -332,6 +360,7 @@ end sub
 
 sub onDetailLoaded(detail as object)
     m.screen.trailers = Prairie.Trailers.railEntries(detail)
+    loadDetailExtras(detail)
     startThemeMusicFor(detail)
     m.detailBoxSet = invalid
     if detail.type <> invalid and LCase(detail.type as string) = "movie" and m.session <> invalid
@@ -661,13 +690,14 @@ sub applyRequestsStatus(response as object)
     if response.ok = true
         m.requestFeatures = Prairie.RequestDetail.featuresFromStatus(response.data)
     end if
+    paintHomeNav()
 end sub
 
 function isRequestsOff(response as object) as boolean
     return Prairie.Requests.isRequestsOffError(responseStatus(response), responseCode(response))
 end function
 
-' The server turned requests off: leave for Home and drop the menu entry.
+' The server turned requests off: leave for Home and drop the Discover tab.
 sub closeRequestsToHome()
     m.requestsEnabled = false
     m.requestsKnown = true
@@ -675,10 +705,13 @@ sub closeRequestsToHome()
     showMessage("Requests", "Requests are turned off on this server.")
 end sub
 
-' Requests hub: the server's Discover rows in row_order, each with See all.
+' The Discover tab: the viewer's requests, then the server's Discover rows in
+' row_order, each with See all.
 sub showRequestsHub()
-    screen = createRowsScreen("requestsHub", "Discover", false)
-    screen.eyebrow = "Requests"
+    m.hubMine = []
+    m.hubReady = false
+    screen = createRowsScreen("requestsHub", "Discover", true)
+    screen.navSelectedId = "requests"
     screen.exploreLabel = "See all"
     screen.observeField("exploreRow", "onRequestsExploreRow")
     if m.session = invalid
@@ -697,7 +730,27 @@ sub applyRequestsGate(response as object)
         m.requestsKnown = true
         m.requestFeatures = Prairie.RequestDetail.featuresFromStatus(response.data)
     end if
+    startSideRequest("requestsMine", sideGet(Prairie.Requests.minePath()))
     startSideRequest("requestsDiscover", sideGet(Prairie.Requests.discoverPath()))
+end sub
+
+' My requests are optional: Discover still shows without them.
+sub applyRequestsMine(response as object)
+    if m.route <> "requestsHub"
+        return
+    end if
+    if response.ok = true
+        m.hubMine = Prairie.Requests.mineCards(response.data)
+        for each entry in m.hubMine
+            id = Prairie.Requests.cardId(entry)
+            if m.requestCards[id] = invalid
+                m.requestCards[id] = entry
+            end if
+        end for
+    end if
+    if m.hubReady
+        paintRequestsHub()
+    end if
 end sub
 
 sub rememberRequestCards(cards as object)
@@ -765,7 +818,14 @@ sub applyHubBrands(rowType as string, response as object)
 end sub
 
 sub paintRequestsHub()
+    m.hubReady = true
+    if m.sideTasks.doesExist("requestsMine")
+        return
+    end if
     rows = []
+    if m.hubMine.count() > 0
+        rows.push({ id: "mine", title: "My requests", items: Prairie.Requests.screenItems(m.hubMine), browsable: false })
+    end if
     m.brandLookup = {}
     for each hubRow in m.hubRows
         if hubRow.brandType.len() > 0
@@ -1026,6 +1086,9 @@ sub applyRequestDetail(response as object)
             end if
             entry = fresh
             m.requestCards[contentId] = entry
+            if entry.requestId.len() > 0 or entry.inLibrary
+                updateRequestCard(entry)
+            end if
         end if
         seasons = Prairie.RequestDetail.requestableSeasons(response.data)
     else if isRequestsOff(response) and isRequestsRoute(m.route)
@@ -1035,7 +1098,29 @@ sub applyRequestDetail(response as object)
     openRequestDialog(entry, seasons)
 end sub
 
-' Open, Request (every missing season, or Choose Seasons), Notify, Cancel.
+' Shows a title's new state on its cards without rebuilding the rows.
+sub updateRequestCard(entry as object)
+    if m.screen = invalid
+        return
+    end if
+    contentId = Prairie.Requests.cardId(entry)
+    caption = Prairie.Requests.cardCaption(entry)
+    for each listId in ["rails", "results", "grid"]
+        list = m.screen.findNode(listId)
+        if list <> invalid and list.content <> invalid
+            for each row in list.content.getChildren(-1, 0)
+                for each item in row.getChildren(-1, 0)
+                    if item.hasField("contentId") and item.contentId = contentId
+                        item.subtitle = caption
+                    end if
+                end for
+            end for
+        end if
+    end for
+end sub
+
+' Open, Request (every missing season, or Choose Seasons), Cancel Request,
+' Notify, Close.
 sub openRequestDialog(entry as object, seasons as object)
     m.requestDialogEntry = entry
     m.requestSeasons = seasons
@@ -1082,6 +1167,8 @@ sub onRequestDialogButton()
         startSideRequest("requestCreate", sidePost(Prairie.Requests.createPath(), Prairie.Requests.createBody(entry)), false)
     else if choice = "seasons"
         openSeasonPicker(entry)
+    else if choice = "withdraw"
+        confirmRequestCancel(entry)
     else if choice = "follow" and m.session <> invalid
         method = "PUT"
         body = "{}"
@@ -1094,6 +1181,53 @@ sub onRequestDialogButton()
     else
         m.requestDialogEntry = invalid
     end if
+end sub
+
+' ---- Cancel ----
+
+sub confirmRequestCancel(entry as object)
+    dialog = CreateObject("roSGNode", "Dialog")
+    dialog.title = "Cancel request?"
+    dialog.message = "Your request for " + entry.title + " will be cancelled."
+    dialog.buttons = ["Keep request", "Cancel request"]
+    dialog.observeField("buttonSelected", "onRequestCancelButton")
+    m.requestCancelDialog = dialog
+    m.top.dialog = dialog
+end sub
+
+sub onRequestCancelButton()
+    dialog = m.requestCancelDialog
+    entry = m.requestDialogEntry
+    m.requestCancelDialog = invalid
+    if dialog = invalid
+        return
+    end if
+    confirmed = dialog.buttonSelected = 1
+    dialog.close = true
+    if not confirmed or entry = invalid or m.session = invalid
+        m.requestDialogEntry = invalid
+        return
+    end if
+    startSideRequest("requestCancel", sidePost(Prairie.Requests.cancelPath(entry.requestId), "{}"), false)
+end sub
+
+sub applyRequestCancel(response as object)
+    entry = m.requestDialogEntry
+    m.requestDialogEntry = invalid
+    if entry = invalid
+        return
+    end if
+    if response.ok = true
+        Prairie.Requests.applyRequest(entry, response.data, "cancelled")
+        updateRequestCard(entry)
+        showMessage("Request cancelled", "Your request for " + entry.title + " was cancelled.")
+        return
+    end if
+    if isRequestsOff(response) and isRequestsRoute(m.route)
+        closeRequestsToHome()
+        return
+    end if
+    showMessage("Request", responseMessage(response, "Could not cancel the request."))
 end sub
 
 ' ---- Season picker ----
@@ -1179,7 +1313,8 @@ sub applyRequestCreate(response as object)
         return
     end if
     if response.ok = true
-        entry.state = "Requested"
+        Prairie.Requests.applyRequest(entry, response.data, "pending")
+        updateRequestCard(entry)
         showMessage("Requested", Prairie.Requests.createdMessage(response.data, entry.title))
         return
     end if

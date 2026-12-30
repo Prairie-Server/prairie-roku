@@ -91,7 +91,8 @@ namespace Prairie.RequestDetail
     end function
 
     ' Dialog choices: Open (in the library), Request (every missing season
-    ' and, with season requests, Choose Seasons), Notify, then Cancel.
+    ' and, with season requests, Choose Seasons), Cancel Request (the
+    ' viewer's own, while pending), Notify, then Close.
     function actions(entry as object, seasons as object, features as object) as object
         list = []
         if entry.inLibrary and entry.libraryContentId.len() > 0
@@ -109,10 +110,13 @@ namespace Prairie.RequestDetail
                 list.push({ id: "request", label: "Request" })
             end if
         end if
+        if Prairie.Requests.canCancel(entry)
+            list.push({ id: "withdraw", label: "Cancel Request" })
+        end if
         if canFollow(entry, features)
             list.push({ id: "follow", label: followLabel(entry.following) })
         end if
-        list.push({ id: "cancel", label: "Cancel" })
+        list.push({ id: "cancel", label: "Close" })
         return list
     end function
 

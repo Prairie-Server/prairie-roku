@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!--
+  A server in the Servers list, as on Tizen/webOS (servers_screen.dart Card +
+  ListTile) at 1.5x: a bgElevated card with 18 px corners, 108 tall, a
+  leading amber icon, the name (Sora 24 ink) and a line under it (Sora 21
+  muted). Focused, the card takes the focus fill. Set `itemWidth`.
+-->
+<component name="ServerListItem" extends="Group">
+    <interface>
+        <field id="icon" type="string" value="server" onChange="layout" />
+        <field id="title" type="string" value="" onChange="layout" />
+        <field id="subtitle" type="string" value="" onChange="layout" />
+        <field id="itemWidth" type="float" value="954" onChange="layout" />
+        <field id="height" type="float" value="108" />
+    </interface>
+    <script type="text/brightscript" uri="ServerListItem.bs" />
+    <script type="text/brightscript" uri="pkg:/components/Fonts.bs" />
+    <children>
+        <Poster id="fill" uri="pkg:/images/ui/fill-r15.9.png" height="108" blendColor="0x1C2430FF" />
+        <Poster id="glyph" translation="[24, 36]" width="36" height="36" blendColor="0xE0A84AFF" />
+        <Label id="titleText" translation="[84, 18]" height="36" vertAlign="center" color="0xF3EFE6FF" />
+        <Label id="subtitleText" translation="[84, 57]" height="33" vertAlign="center" color="0x9AA3B2FF" />
+    </children>
+</component>

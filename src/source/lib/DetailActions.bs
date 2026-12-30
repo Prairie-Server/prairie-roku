@@ -1,0 +1,304 @@
+import "pkg:/source/lib/Catalog.bs"
+import "pkg:/source/lib/Tracks.bs"
+import "pkg:/source/lib/Watch.bs"
+
+' Item detail actions, as on Tizen/webOS (item_detail_screen.dart,
+' user_state_api.dart, collections_api.dart, watch_api.dart).
+namespace Prairie.DetailActions
+
+    function encoded(contentId as string) as string
+        return contentId.encodeUriComponent()
+    end function
+
+    ' PUT sets, DELETE clears (no body).
+    function favoritePath(contentId as string) as string
+        return "/api/v2/favorites/" + encoded(contentId)
+    end function
+
+    function watchlistPath(contentId as string) as string
+        return "/api/v2/watchlist/" + encoded(contentId)
+    end function
+
+    function collectionsCapabilitiesPath() as string
+        return "/api/v2/collections/capabilities"
+    end function
+
+    ' The profile's collections; with containsItem, each says whether it
+    ' already holds the title.
+    function collectionsListPath(contentId as string, containsItem as boolean) as string
+        if containsItem
+            return "/api/v2/collections?contains_item=" + encoded(contentId)
+        end if
+        return "/api/v2/collections"
+    end function
+
+    function collectionsPath() as string
+        return "/api/v2/collections"
+    end function
+
+    ' PUT { position: 0 } adds the title first; DELETE removes it.
+    function collectionItemPath(collectionId as string, contentId as string) as string
+        return "/api/v2/collections/" + encoded(collectionId) + "/items/" + encoded(contentId)
+    end function
+
+    function newCollectionBody(name as string) as string
+        return FormatJson({ name: name.trim(), collection_type: "manual" })
+    end function
+
+    function collectionTitle(card as object) as string
+        if card.title <> invalid and (card.title as string).len() > 0
+            return card.title as string
+        end if
+        if card.name <> invalid and (card.name as string).len() > 0
+            return card.name as string
+        end if
+        return "Collection"
+    end function
+
+    ' Manual collections the profile may edit: allowed, not a library
+    ' collection, and created by this profile (or by no one in particular).
+    function editableCollections(data as dynamic, allowed as boolean, profileId as dynamic) as object
+        out = []
+        if not allowed or type(data) <> "roAssociativeArray" or type(data.items) <> "roArray"
+            return out
+        end if
+        for each card in data.items
+            if type(card) = "roAssociativeArray" and card.id <> invalid
+                kind = card.collection_type
+                manual = kind = invalid or LCase(kind as string) = "manual"
+                creator = card.creator_profile_id
+                ownedHere = creator = invalid or profileId = invalid or (creator as string) = (profileId as string)
+                if manual and card.library_id = invalid and ownedHere
+                    out.push({ id: card.id.toStr(), title: collectionTitle(card), contains: card.contains = true })
+                end if
+            end if
+        end for
+        return out
+    end function
+
+    ' A version chip: "2160p · hevc · HDR · mkv", else "File {id}".
+    function versionLabel(version as object) as string
+        parts = []
+        for each key in ["resolution", "codec_video"]
+            value = version[key]
+            if value <> invalid and (value.toStr()).len() > 0
+                parts.push(value.toStr())
+            end if
+        end for
+        if version.hdr = true
+            parts.push("HDR")
+        end if
+        if version.container <> invalid and (version.container.toStr()).len() > 0
+            parts.push(version.container.toStr())
+        end if
+        if parts.count() > 0
+            return parts.join(" · ")
+        end if
+        fileId = ""
+        if version.file_id <> invalid
+            fileId = version.file_id.toStr()
+        end if
+        return "File " + fileId
+    end function
+
+    ' "MKV · 2160p · HEVC · EAC3 audio · 1h 52m" for the version that plays.
+    function technicalSummary(version as dynamic) as string
+        if type(version) <> "roAssociativeArray"
+            return ""
+        end if
+        parts = []
+        if version.container <> invalid and (version.container.toStr()).len() > 0
+            parts.push(UCase(version.container.toStr()))
+        end if
+        if version.resolution <> invalid and (version.resolution.toStr()).len() > 0
+            parts.push(version.resolution.toStr())
+        end if
+        if version.codec_video <> invalid and (version.codec_video.toStr()).len() > 0
+            parts.push(UCase(version.codec_video.toStr()))
+        end if
+        if version.codec_audio <> invalid and (version.codec_audio.toStr()).len() > 0
+            parts.push(UCase(version.codec_audio.toStr()) + " audio")
+        end if
+        seconds = version.duration
+        if seconds = invalid
+            seconds = version.duration_seconds
+        end if
+        if Prairie.Catalog.isNumber(seconds) and seconds > 0
+            runtime = Prairie.Catalog.formatRuntime(Int(seconds / 60 + 0.5))
+            if runtime.len() > 0
+                parts.push(runtime)
+            end if
+        end if
+        return parts.join(" · ")
+    end function
+
+    ' The version that plays: fileId when present, else the first.
+    function versionFor(versions as dynamic, fileId as dynamic) as dynamic
+        if type(versions) <> "roArray" or versions.count() = 0
+            return invalid
+        end if
+        if fileId <> invalid
+            wanted = fileId.toStr()
+            for each version in versions
+                if type(version) = "roAssociativeArray" and version.file_id <> invalid and version.file_id.toStr() = wanted
+                    return version
+                end if
+            end for
+        end if
+        return versions[0]
+    end function
+
+    ' Subtitle rows: humanised language, " · title", then tags (Forced, HI,
+    ' External); "Subtitle N" without a language.
+    function subtitleLabel(track as object, index as integer) as string
+        base = Prairie.Tracks.humanizeLanguage(track.language)
+        if base = "Unknown"
+            base = "Subtitle " + (index + 1).toStr()
+        end if
+        title = ""
+        if track.title <> invalid
+            title = (track.title.toStr()).trim()
+        end if
+        ' Muxer tags ("tr--forced--") say nothing the tags below don't; a
+        ' title that starts with the language ("English [CC]") replaces it.
+        if title.len() > 0 and title.instr("--") < 0 and LCase(title) <> "forced"
+            if LCase(title).left(base.len()) = LCase(base)
+                base = title
+            else if not Prairie.Tracks.sameLanguage(title, track.language)
+                base = base + " · " + title
+            end if
+        end if
+        tags = []
+        if track.forced = true
+            tags.push("Forced")
+        end if
+        if track.hearing_impaired = true
+            tags.push("HI")
+        end if
+        if track.external = true
+            tags.push("External")
+        end if
+        if tags.count() > 0
+            base = base + " (" + tags.join(", ") + ")"
+        end if
+        return base
+    end function
+
+    ' The server's flag when given; otherwise an embedded track with no codec.
+    function isUnplayableSubtitle(track as object) as boolean
+        if track.unplayable <> invalid
+            return track.unplayable = true
+        end if
+        return track.external <> true and (track.codec = invalid or (track.codec.toStr()).len() = 0)
+    end function
+
+    ' Audio picker rows: Auto (index -1), then each track.
+    function audioChoices(tracks as dynamic) as object
+        rows = [{ label: "Auto", value: -1, enabled: true }]
+        if type(tracks) = "roArray"
+            for i = 0 to tracks.count() - 1
+                if type(tracks[i]) = "roAssociativeArray"
+                    rows.push({ label: Prairie.Watch.formatAudioLabel(tracks[i], i), value: i, enabled: true })
+                end if
+            end for
+        end if
+        return rows
+    end function
+
+    function audioChoiceLabel(tracks as dynamic, index as integer) as string
+        if index >= 0 and type(tracks) = "roArray" and index < tracks.count() and type(tracks[index]) = "roAssociativeArray"
+            return Prairie.Watch.formatAudioLabel(tracks[index], index)
+        end if
+        return "Auto"
+    end function
+
+    ' Subtitle picker rows: Off (""), Auto ("auto"), then tracks with a
+    ' language; a track the server cannot show is listed but not pickable.
+    function subtitleChoices(tracks as dynamic) as object
+        rows = [{ label: "Off", value: "", enabled: true }, { label: "Auto", value: "auto", enabled: true }]
+        if type(tracks) = "roArray"
+            for i = 0 to tracks.count() - 1
+                track = tracks[i]
+                if type(track) = "roAssociativeArray" and track.language <> invalid and (track.language.toStr()).len() > 0
+                    label = subtitleLabel(track, i)
+                    enabled = not isUnplayableSubtitle(track)
+                    if not enabled
+                        label = label + " — Unsupported format"
+                    end if
+                    rows.push({ label: label, value: track.language.toStr(), enabled: enabled })
+                end if
+            end for
+        end if
+        return rows
+    end function
+
+    ' "auto" (or invalid) is Auto, "" is Off, else the first matching track.
+    function subtitleChoiceLabel(tracks as dynamic, language as dynamic) as string
+        if language = invalid
+            return "Auto"
+        end if
+        wanted = language.toStr()
+        if wanted = "auto"
+            return "Auto"
+        end if
+        if wanted = ""
+            return "Off"
+        end if
+        if type(tracks) = "roArray"
+            for i = 0 to tracks.count() - 1
+                track = tracks[i]
+                if type(track) = "roAssociativeArray" and track.language <> invalid and track.language.toStr() = wanted
+                    return subtitleLabel(track, i)
+                end if
+            end for
+        end if
+        return Prairie.Tracks.humanizeLanguage(wanted)
+    end function
+
+    ' Collection picker rows: New collection…, then each collection ("Remove
+    ' from …" when it already holds the title).
+    function collectionChoices(collections as object) as object
+        rows = [{ label: "New collection…", value: "", enabled: true, contains: false, title: "" }]
+        for each entry in collections
+            label = entry.title
+            if entry.contains = true
+                label = "Remove from “" + label + "”"
+            end if
+            rows.push({ label: label, value: entry.id, enabled: true, contains: entry.contains = true, title: entry.title })
+        end for
+        return rows
+    end function
+
+    function rowLabels(rows as object) as object
+        labels = []
+        for each row in rows
+            labels.push(row.label)
+        end for
+        return labels
+    end function
+
+    ' The file the viewer last played, else the first version.
+    function preferredFileId(detail as dynamic) as dynamic
+        if type(detail) <> "roAssociativeArray" or type(detail.versions) <> "roArray" or detail.versions.count() = 0
+            return invalid
+        end if
+        lastId = invalid
+        if type(detail.user_data) = "roAssociativeArray"
+            lastId = detail.user_data.last_file_id
+        end if
+        version = versionFor(detail.versions, lastId)
+        if type(version) = "roAssociativeArray"
+            return version.file_id
+        end if
+        return invalid
+    end function
+
+    function isFavorite(detail as dynamic) as boolean
+        return type(detail) = "roAssociativeArray" and type(detail.user_state) = "roAssociativeArray" and detail.user_state.is_favorite = true
+    end function
+
+    function inWatchlist(detail as dynamic) as boolean
+        return type(detail) = "roAssociativeArray" and type(detail.user_state) = "roAssociativeArray" and detail.user_state.in_watchlist = true
+    end function
+
+end namespace

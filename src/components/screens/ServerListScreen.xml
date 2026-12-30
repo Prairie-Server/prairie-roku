@@ -1,4 +1,15 @@
 <?xml version="1.0" encoding="utf-8" ?>
+<!--
+  Servers, as on Tizen/webOS (screens/servers_screen.dart) at 1.5x: a centred
+  column (1050 wide less 48 px padding) with the mark, SERVERS, "Prairie", a
+  line of help, the scan status, Scan again / Add manually / Remove, then the
+  Saved and Discovered lists (ServerListItem). The lists scroll inside their
+  viewport so the focused server is always on screen.
+
+  Focus: the first server (else Scan again); Up from the first server to the
+  buttons, Down from the buttons to the first server. Remove acts on the
+  saved server that last had focus.
+-->
 <component name="ServerListScreen" extends="Group">
     <interface>
         <field id="servers" type="array" />
@@ -15,107 +26,33 @@
         <function name="focusDefault" />
     </interface>
     <script type="text/brightscript" uri="ServerListScreen.bs" />
+    <script type="text/brightscript" uri="pkg:/components/Fonts.bs" />
     <children>
-        <Rectangle id="backdrop" width="1920" height="1080" color="0x141820FF" />
-        <Label
-            id="eyebrow"
-            text="SERVERS"
-            translation="[120, 100]"
-            color="0xE0A84AFF"
-            font="font:SmallBoldSystemFont"
-        />
-        <Label
-            id="title"
-            text="Prairie servers"
-            translation="[120, 150]"
-            width="1200"
-            font="font:LargeBoldSystemFont"
-            color="0xF3EFE6FF"
-        />
+        <Poster id="backdrop" uri="pkg:/images/ui/page-bg.png" width="1920" height="1080" />
+
+        <MaskGroup id="markMask" maskUri="pkg:/images/ui/mask-mark.png" maskSize="[96, 96]" translation="[483, 72]">
+            <Poster uri="pkg:/images/prairie-mark.png" width="96" height="96" />
+        </MaskGroup>
+        <Label id="eyebrow" text="SERVERS" translation="[483, 192]" height="30" color="0xE0A84AFF" />
+        <Label id="title" text="Prairie" translation="[483, 225]" height="66" vertAlign="center" color="0xF3EFE6FF" />
         <Label
             id="lede"
-            text="Switch to a saved server, or scan the LAN for Prairie via /api/v1/health."
-            translation="[120, 240]"
-            width="1400"
-            wrap="true"
+            text="Choose a saved server, one found nearby, or add an address."
+            translation="[483, 300]"
+            width="954"
+            height="30"
             color="0x9AA3B2FF"
-            font="font:MediumSystemFont"
         />
-        <Label
-            id="statusLabel"
-            text=""
-            translation="[120, 310]"
-            width="1400"
-            color="0xE0A84AFF"
-            font="font:SmallSystemFont"
-        />
-        <Label
-            id="errorLabel"
-            text=""
-            translation="[120, 350]"
-            width="1400"
-            color="0xE07070FF"
-            font="font:SmallSystemFont"
-        />
+        <Label id="statusLabel" text="" translation="[483, 357]" width="954" height="30" color="0x9AA3B2FF" />
 
-        <RowList
-            id="serverList"
-            translation="[100, 400]"
-            itemSize="[500, 220]"
-            rowItemSize="[[460, 180]]"
-            numRows="1"
-            itemSpacing="[28, 0]"
-            showRowLabel="[false]"
-            drawFocusFeedback="true"
-        />
+        <PrairieButton id="scanButton" translation="[483, 405]" text="Scan again" icon="scan" />
+        <PrairieButton id="addButton" translation="[700, 405]" text="Add manually" icon="add" primary="true" />
+        <PrairieButton id="removeButton" translation="[1000, 405]" text="Remove" icon="remove" />
 
-        <Rectangle id="scanBg" translation="[120, 700]" width="280" height="64" color="0xE0A84AFF" focusable="true">
-            <Label
-                id="scanLabel"
-                text="📡 Scan LAN"
-                width="280"
-                height="64"
-                horizAlign="center"
-                vertAlign="center"
-                color="0x141820FF"
-                font="font:MediumBoldSystemFont"
-            />
-        </Rectangle>
-        <Rectangle id="addBg" translation="[420, 700]" width="280" height="64" color="0x222B38FF" focusable="true">
-            <Label
-                id="addLabel"
-                text="+ Add manually"
-                width="280"
-                height="64"
-                horizAlign="center"
-                vertAlign="center"
-                color="0xF3EFE6FF"
-                font="font:MediumSystemFont"
-            />
-        </Rectangle>
-        <Rectangle id="removeBg" translation="[720, 700]" width="280" height="64" color="0x222B38FF" focusable="true">
-            <Label
-                id="removeLabel"
-                text="− Remove"
-                width="280"
-                height="64"
-                horizAlign="center"
-                vertAlign="center"
-                color="0xF3EFE6FF"
-                font="font:MediumSystemFont"
-            />
-        </Rectangle>
-        <Rectangle id="backBg" translation="[1600, 100]" width="180" height="56" color="0x222B38FF" focusable="true">
-            <Label
-                id="backLabel"
-                text="← Back"
-                width="180"
-                height="56"
-                horizAlign="center"
-                vertAlign="center"
-                color="0xF3EFE6FF"
-                font="font:MediumSystemFont"
-            />
-        </Rectangle>
+        <Label id="errorLabel" text="" translation="[483, 498]" width="954" height="30" color="0xE07070FF" />
+
+        <Group id="viewport" translation="[483, 540]" clippingRect="[0, 0, 954, 510]">
+            <Group id="listBody" />
+        </Group>
     </children>
 </component>

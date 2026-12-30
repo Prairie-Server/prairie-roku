@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!-- Fetches one WebVTT file and reads its cues, off the render thread. -->
+<component name="CaptionTask" extends="Task">
+    <interface>
+        <field id="url" type="string" value="" />
+        <field id="trackId" type="string" value="" />
+        <!-- { ok, trackId, status, cues } once, when done. -->
+        <field id="result" type="assocarray" />
+    </interface>
+    <script type="text/brightscript" uri="CaptionTask.bs" />
+</component>

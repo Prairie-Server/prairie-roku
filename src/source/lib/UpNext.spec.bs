@@ -1,0 +1,55 @@
+namespace tests
+    @suite("Prairie.UpNext")
+    class UpNextSuite extends rooibos.BaseTestSuite
+
+        @describe("settings")
+        @it("reads the autoplay keys with defaults")
+        sub _()
+            m.assertTrue(Prairie.UpNext.settingsPath().instr("keys=playback.auto_play_next&keys=playback.auto_play_next_preview") > 0)
+            defaults = Prairie.UpNext.settingsFromResponse(invalid)
+            m.assertTrue(defaults.autoPlayNext)
+            m.assertFalse(defaults.autoPlayNextPreview)
+            m.assertTrue(Prairie.UpNext.settingsFromResponse({ items: "x" }).autoPlayNext)
+            read = Prairie.UpNext.settingsFromResponse({
+                items: [
+                    { key: "playback.auto_play_next", value: false },
+                    { key: "playback.auto_play_next_preview", value: true },
+                    { key: "playback.other", value: true },
+                    { key: 4, value: true },
+                    { key: "playback.auto_play_next", value: "yes" },
+                    "bogus"
+                ]
+            })
+            m.assertFalse(read.autoPlayNext)
+            m.assertTrue(read.autoPlayNextPreview)
+        end sub
+
+        @describe("regionStart")
+        @it("starts at the trailing credits run")
+        sub _()
+            segments = [
+                { kind: "intro", start: 30.0, "end": 90.0 },
+                { kind: "credits", start: 2400.0, "end": 2500.0 },
+                { kind: "preview", start: 2500.5, "end": 2600.0 }
+            ]
+            ' Credits alone stop short of the end: one countdown before it.
+            m.assertEqual(Prairie.UpNext.regionStart(segments, 2600, false), 2590.0)
+            ' With the preview allowed the run reaches the end.
+            m.assertEqual(Prairie.UpNext.regionStart(segments, 2600, true), 2400.0)
+            m.assertEqual(Prairie.UpNext.regionStart(segments, 2500.5, false), 2400.0)
+            m.assertEqual(Prairie.UpNext.regionStart(invalid, 100, false), 90.0)
+            m.assertEqual(Prairie.UpNext.regionStart(["x"], 6, false), 0.0)
+            m.assertEqual(Prairie.UpNext.regionStart(segments, 0, true), -1.0)
+        end sub
+
+        @describe("eyebrow")
+        @it("shows the countdown and episode code")
+        sub _()
+            m.assertEqual(Prairie.UpNext.eyebrow(7, "S1 · E4"), "UP NEXT IN 7s · S1 · E4")
+            m.assertEqual(Prairie.UpNext.eyebrow(-1, "S1 · E4"), "UP NEXT · S1 · E4")
+            m.assertEqual(Prairie.UpNext.eyebrow(-1, ""), "UP NEXT")
+            m.assertEqual(Prairie.UpNext.countdownSeconds(), 10)
+        end sub
+
+    end class
+end namespace

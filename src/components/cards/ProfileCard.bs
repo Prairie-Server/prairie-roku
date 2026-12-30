@@ -1,0 +1,64 @@
+import "pkg:/source/lib/Theme.bs"
+import "pkg:/source/lib/ArtworkUrl.bs"
+
+sub init()
+    m.colors = Prairie.Theme.colors()
+    m.avatarBg = m.top.findNode("avatarBg")
+    m.initial = m.top.findNode("initial")
+    m.avatarMask = m.top.findNode("avatarMask")
+    m.avatar = m.top.findNode("avatar")
+    m.lockBadge = m.top.findNode("lockBadge")
+    m.name = m.top.findNode("name")
+    m.meta = m.top.findNode("meta")
+    m.avatarBg.blendColor = m.colors.bgSoft
+    m.initial.color = m.colors.amber
+    m.name.color = m.colors.ink
+    m.meta.color = m.colors.muted
+    m.lockBadge.blendColor = m.colors.muted
+end sub
+
+sub onItemContent()
+    content = m.top.itemContent
+    if content = invalid
+        return
+    end if
+    profile = content.profile
+    name = content.title
+    m.name.text = name
+    m.meta.text = content.description
+
+    initial = "?"
+    if name.trim().len() > 0
+        initial = UCase(name.trim().left(1))
+    end if
+    m.initial.text = initial
+
+    avatarUrl = ""
+    hasPin = false
+    if profile <> invalid
+        if profile.avatar_url <> invalid
+            avatarUrl = Prairie.Artwork.resolve(Prairie.Artwork.assetBase(), profile.avatar_url as string)
+        end if
+        hasPin = profile.has_pin = true
+    end if
+    showsPicture = LCase(avatarUrl).startsWith("http")
+    m.avatar.uri = ""
+    if showsPicture
+        m.avatar.uri = avatarUrl
+    end if
+    m.avatarMask.visible = showsPicture
+    m.initial.visible = not showsPicture
+    m.lockBadge.visible = hasPin
+end sub
+
+' The focused tile's circle lightens and its name turns amber.
+sub onFocusChange()
+    focused = m.top.rowListHasFocus and m.top.focusPercent > 0.5
+    if focused
+        m.avatarBg.blendColor = "0x34425AFF"
+        m.name.color = m.colors.amber
+    else
+        m.avatarBg.blendColor = m.colors.bgSoft
+        m.name.color = m.colors.ink
+    end if
+end sub

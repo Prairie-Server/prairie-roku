@@ -1,0 +1,119 @@
+import "pkg:/source/lib/Theme.bs"
+
+function visibleRows() as integer
+    return 10
+end function
+
+sub init()
+    m.colors = Prairie.Theme.colors()
+    m.sheet = m.top.findNode("sheet")
+    m.back = m.top.findNode("back")
+    m.rowsGroup = m.top.findNode("rows")
+    m.top.findNode("title").font = prairieDisplayFont(33)
+    m.back.blendColor = m.colors.bgElevated
+    m.top.focusable = true
+    m.index = 0
+    m.first = 0
+    m.rows = []
+    for i = 0 to visibleRows() - 1
+        group = m.rowsGroup.createChild("Group")
+        group.translation = [0, i * 72]
+        fill = group.createChild("Poster")
+        fill.uri = "pkg:/images/ui/fill-r15.9.png"
+        fill.width = 912
+        fill.height = 66
+        fill.translation = [0, 3]
+        fill.blendColor = m.colors.ink
+        label = group.createChild("Label")
+        label.font = prairieFont(24)
+        label.translation = [24, 0]
+        label.width = 810
+        label.height = 72
+        label.vertAlign = "center"
+        tick = group.createChild("Poster")
+        tick.uri = "pkg:/images/icons/tick.png"
+        tick.width = 33
+        tick.height = 33
+        tick.translation = [855, 19]
+        m.rows.push({ group: group, fill: fill, label: label, tick: tick })
+    end for
+end sub
+
+sub onItems()
+    m.index = 0
+    m.first = 0
+    items = m.top.items
+    if items <> invalid
+        for i = 0 to items.count() - 1
+            if items[i].checked = true
+                m.index = i
+                exit for
+            end if
+        end for
+    end if
+    paint()
+end sub
+
+' The window of rows follows the highlighted one.
+sub paint()
+    items = m.top.items
+    if items = invalid
+        items = []
+    end if
+    shown = items.count()
+    if shown > visibleRows()
+        shown = visibleRows()
+    end if
+    if m.index < m.first
+        m.first = m.index
+    else if m.index >= m.first + shown
+        m.first = m.index - shown + 1
+    end if
+    sheetHeight = 96 + shown * 72 + 30
+    m.sheet.translation = [480, 1080 - sheetHeight]
+    ' Runs past the bottom edge so only the top corners are round.
+    m.back.height = sheetHeight + 30
+    for r = 0 to visibleRows() - 1
+        row = m.rows[r]
+        row.group.visible = r < shown
+        if r < shown
+            item = items[m.first + r]
+            row.label.text = item.label
+            row.tick.visible = item.checked = true
+            if m.first + r = m.index
+                row.fill.opacity = 1
+                row.label.color = m.colors.bg
+                row.tick.blendColor = m.colors.amberDeep
+            else
+                row.fill.opacity = 0
+                row.label.color = m.colors.ink
+                row.tick.blendColor = m.colors.amber
+            end if
+        end if
+    end for
+end sub
+
+sub move(offset as integer)
+    items = m.top.items
+    target = m.index + offset
+    if items = invalid or target < 0 or target >= items.count()
+        return
+    end if
+    m.index = target
+    paint()
+end sub
+
+function onKeyEvent(key as string, press as boolean) as boolean
+    if press
+        if key = "back"
+            m.top.closed = true
+        else if key = "up"
+            move(-1)
+        else if key = "down"
+            move(1)
+        else if key = "OK" or key = "play"
+            m.top.picked = m.index
+        end if
+    end if
+    return true
+end function

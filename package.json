@@ -16,12 +16,17 @@
     "build-tests": "node scripts/prepare-coverage-src.mjs && rimraf test-build && bsc --project bsconfig.test.json --create-package=false",
     "test": "npm run build-tests && node scripts/run-tests-ci.mjs",
     "test:coverage": "npm run test && node scripts/check-coverage.mjs",
-    "validate": "npm run format:check && npm run lint && npm run typecheck && npm run test:coverage && npm run package"
+    "validate": "npm run format:check && npm run lint && npm run typecheck && npm run test:coverage && npm run package",
+    "icons": "node scripts/build-icons.mjs",
+    "brand-images": "node scripts/build-brand-images.mjs",
+    "ui-art": "node scripts/build-ui-art.mjs"
   },
   "devDependencies": {
+    "@resvg/resvg-js": "2.6.2",
     "@rokucommunity/bslint": "1.0.0-alpha.59",
     "brighterscript": "1.0.0-alpha.59",
     "brs-node": "2.7.3",
+    "lucide-static": "1.94.0",
     "prettier": "3.10.3",
     "rimraf": "6.1.5",
     "roku-deploy": "3.18.5",

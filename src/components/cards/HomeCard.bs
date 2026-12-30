@@ -1,0 +1,356 @@
+import "pkg:/source/lib/HomeCards.bs"
+
+' Shadow 9-patch padding (build-ui-art.mjs PAD) and its downward offset.
+function shadowPad() as integer
+    return 64
+end function
+
+sub init()
+    m.lift = m.top.findNode("lift")
+    m.shadow = m.top.findNode("shadow")
+    m.fill = m.top.findNode("fill")
+    m.artBase = m.top.findNode("artBase")
+    m.fallbackIcon = m.top.findNode("fallbackIcon")
+    m.artMask = m.top.findNode("artMask")
+    m.art = m.top.findNode("art")
+    m.focusShade = m.top.findNode("focusShade")
+    m.playIcon = m.top.findNode("playIcon")
+    m.progressTrack = m.top.findNode("progressTrack")
+    m.progressBar = m.top.findNode("progressBar")
+    m.watchedBadge = m.top.findNode("watchedBadge")
+    m.favoriteBadge = m.top.findNode("favoriteBadge")
+    m.watchedPill = m.top.findNode("watchedPill")
+    m.caption = m.top.findNode("caption")
+    m.lineA = m.top.findNode("lineA")
+    m.lineB = m.top.findNode("lineB")
+    m.lineC = m.top.findNode("lineC")
+    m.explore = m.top.findNode("explore")
+    m.exploreCircle = m.top.findNode("exploreCircle")
+    m.exploreArrow = m.top.findNode("exploreArrow")
+    m.exploreLabel = m.top.findNode("exploreLabel")
+    m.outline = m.top.findNode("outline")
+
+    m.castGroup = m.top.findNode("cast")
+    m.castRing = m.top.findNode("castRing")
+    m.castIcon = m.top.findNode("castIcon")
+    m.castMask = m.top.findNode("castMask")
+    m.castPhoto = m.top.findNode("castPhoto")
+    m.castName = m.top.findNode("castName")
+    m.castRole = m.top.findNode("castRole")
+    m.castName.font = prairieFont(20)
+    m.castRole.font = prairieFont(18)
+    m.top.findNode("watchedPillLabel").font = prairieFont(17)
+    m.exploreLabel.font = prairieFont(21)
+    m.kind = "poster"
+    m.art.observeField("loadStatus", "onArtStatus")
+end sub
+
+sub onItemContent()
+    content = m.top.itemContent
+    ' Cards are recycled: follow only the current item's fields.
+    if m.content <> invalid
+        m.content.unobserveFieldScoped("watched")
+        m.content.unobserveFieldScoped("subtitle")
+    end if
+    m.content = content
+    if content = invalid
+        return
+    end if
+    if content.hasField("watched")
+        content.observeFieldScoped("watched", "onWatchedChange")
+    end if
+    if content.hasField("subtitle")
+        content.observeFieldScoped("subtitle", "onSubtitleChange")
+    end if
+    kind = "poster"
+    if content.hasField("cardKind") and content.cardKind <> invalid
+        kind = content.cardKind
+    end if
+    m.kind = kind
+    isCast = kind = "cast"
+    m.lift.visible = not isCast
+    m.castGroup.visible = isCast
+    if isCast
+        fillCast(content)
+        onLayout()
+        return
+    end if
+    landscape = kind = "landscape" or kind = "exploreLandscape"
+    isExplore = kind = "explore" or kind = "exploreLandscape"
+
+    radius = "24"
+    if landscape
+        radius = "21"
+    end if
+    m.fill.uri = "pkg:/images/ui/fill-r" + radius + ".9.png"
+    m.outline.uri = "pkg:/images/ui/outline-r" + radius + ".9.png"
+    if landscape
+        m.fill.blendColor = "0x1C2430FF"
+    else
+        m.fill.blendColor = "0x222B38FF"
+    end if
+
+    m.explore.visible = isExplore
+    m.artMask.visible = not isExplore
+    m.caption.visible = not isExplore
+    m.artBase.visible = false
+    m.fallbackIcon.visible = false
+    m.watchedBadge.visible = false
+    m.favoriteBadge.visible = false
+    m.watchedPill.visible = false
+    m.progressTrack.visible = false
+    m.progressBar.visible = false
+    m.progressFraction = invalid
+
+    if not isExplore
+        fillCaption(content, landscape)
+        m.art.uri = ""
+        url = ""
+        if content.hdPosterUrl <> invalid
+            url = content.hdPosterUrl
+        end if
+        if url.len() > 0
+            m.art.uri = url
+        else
+            showFallback()
+        end if
+        watched = content.hasField("watched") and content.watched = true
+        favorite = content.hasField("favorite") and content.favorite = true
+        progress = -1.0
+        if content.hasField("progress") and content.progress <> invalid
+            progress = content.progress
+        end if
+        if landscape
+            m.watchedPill.visible = watched
+            if Prairie.HomeCards.showsLandscapeProgress(progress)
+                showProgress(progress)
+            end if
+        else
+            m.watchedBadge.visible = watched
+            m.favoriteBadge.visible = favorite
+            if progress > 0
+                showProgress(progress)
+            end if
+        end if
+    end if
+    onLayout()
+end sub
+
+' Cast member: photo (or a person icon), name, character.
+sub fillCast(content as object)
+    title = ""
+    if content.title <> invalid
+        title = content.title
+    end if
+    m.castName.text = title
+    role = ""
+    if content.hasField("subtitle") and content.subtitle <> invalid
+        role = content.subtitle
+    end if
+    m.castRole.text = role
+    url = ""
+    if content.hdPosterUrl <> invalid
+        url = content.hdPosterUrl
+    end if
+    m.castPhoto.uri = url
+    m.castMask.visible = url.len() > 0
+    m.castIcon.visible = url.len() = 0
+end sub
+
+' A request card's state changes in place.
+sub onSubtitleChange()
+    if m.content <> invalid and m.kind = "poster"
+        fillCaption(m.content, false)
+        onLayout()
+    end if
+end sub
+
+' Mark as Watched from the Options menu updates the badge in place.
+sub onWatchedChange()
+    content = m.content
+    if content = invalid or not content.hasField("watched")
+        return
+    end if
+    watched = content.watched = true
+    if m.kind = "landscape"
+        m.watchedPill.visible = watched
+    else if m.kind = "poster"
+        m.watchedBadge.visible = watched
+        onLayout()
+    end if
+end sub
+
+sub fillCaption(content as object, landscape as boolean)
+    title = ""
+    if content.title <> invalid
+        title = content.title
+    end if
+    subtitle = ""
+    if content.hasField("subtitle") and content.subtitle <> invalid
+        subtitle = content.subtitle
+    end if
+    meta = ""
+    if content.hasField("meta") and content.meta <> invalid
+        meta = content.meta
+    end if
+    if landscape
+        ' Landscape: subtitle, title (one line), then time left.
+        setLine(m.lineA, subtitle, 18, "0x9AA3B2FF", 1)
+        setLine(m.lineB, title, 22, "0xF3EFE6FF", 1)
+        setLine(m.lineC, meta, 18, "0x9AA3B2FF", 1)
+    else
+        ' Poster: title (two lines) then subtitle.
+        setLine(m.lineA, title, 21, "0xF3EFE6FF", 2)
+        setLine(m.lineB, subtitle, 18, "0x9AA3B2FF", 1)
+        setLine(m.lineC, "", 18, "0x9AA3B2FF", 1)
+    end if
+end sub
+
+sub setLine(label as object, text as string, size as integer, color as string, lines as integer)
+    label.text = text
+    label.visible = text.len() > 0
+    label.font = prairieFont(size)
+    label.color = color
+    label.wrap = lines > 1
+    label.maxLines = lines
+    label.lineSpacing = 0
+end sub
+
+sub showFallback()
+    m.artBase.visible = true
+    if m.kind = "landscape"
+        m.fallbackIcon.uri = "pkg:/images/icons/play.png"
+    else
+        m.fallbackIcon.uri = "pkg:/images/icons/film.png"
+    end if
+    m.fallbackIcon.visible = true
+end sub
+
+sub onArtStatus()
+    if m.art.loadStatus = "failed"
+        showFallback()
+    else if m.art.loadStatus = "ready"
+        m.fallbackIcon.visible = false
+        m.artBase.visible = false
+    end if
+end sub
+
+sub showProgress(fraction as float)
+    m.progressTrack.visible = true
+    m.progressBar.visible = true
+    m.progressFraction = fraction
+end sub
+
+sub onLayout()
+    width = m.top.width
+    height = m.top.height
+    if width <= 0 or height <= 0
+        return
+    end if
+    if m.kind = "cast"
+        ' The 153 px ring sits centred over the name and character.
+        m.castGroup.translation = [Int((width - 153) / 2), 0]
+        m.castName.translation = [-Int((width - 153) / 2), 165]
+        m.castName.width = width
+        m.castRole.translation = [-Int((width - 153) / 2), 192]
+        m.castRole.width = width
+        onFocusChange()
+        return
+    end if
+    landscape = m.kind = "landscape" or m.kind = "exploreLandscape"
+    artWidth = width
+    artHeight = Int(width * 1.5)
+    maskUri = "pkg:/images/ui/mask-poster.png"
+    if landscape
+        artHeight = Int(width * 9 / 16)
+        maskUri = "pkg:/images/ui/mask-landscape.png"
+    end if
+
+    ' 12 px of room inside the cell (rows are 24 taller than their cards, and
+    ' row lists sit 12 px left of the content edge) so the focused card's 5%
+    ' growth and outline aren't clipped at the top or the left.
+    m.lift.translation = [12, 12]
+    m.lift.scaleRotateCenter = [width / 2, height / 2]
+    pad = shadowPad()
+    m.shadow.translation = [-pad, -pad + 18]
+    m.shadow.width = width + pad * 2
+    m.shadow.height = height + pad * 2
+    m.fill.width = width
+    m.fill.height = height
+    m.outline.width = width
+    m.outline.height = height
+
+    m.artMask.maskUri = maskUri
+    m.artMask.maskSize = [artWidth, artHeight]
+    m.art.width = artWidth
+    m.art.height = artHeight
+    m.focusShade.width = artWidth
+    m.focusShade.height = artHeight
+    m.artBase.width = artWidth
+    m.artBase.height = artHeight
+    m.fallbackIcon.translation = [Int((artWidth - 42) / 2), Int((artHeight - 42) / 2)]
+    m.playIcon.translation = [Int((artWidth - 54) / 2), Int((artHeight - 54) / 2)]
+
+    m.progressTrack.translation = [0, artHeight - 6]
+    m.progressTrack.width = artWidth
+    m.progressBar.translation = [0, artHeight - 6]
+    fraction = 0.0
+    if m.progressFraction <> invalid
+        fraction = m.progressFraction
+    end if
+    m.progressBar.width = Int(artWidth * fraction)
+
+    m.watchedBadge.translation = [artWidth - 9 - 33, 9]
+    if m.watchedBadge.visible
+        m.favoriteBadge.translation = [artWidth - 51 - 33, 9]
+    else
+        m.favoriteBadge.translation = [artWidth - 9 - 33, 9]
+    end if
+    m.watchedPill.translation = [artWidth - 12 - 114, 12]
+
+    if landscape
+        m.caption.translation = [21, artHeight + 15]
+        captionWidth = width - 42
+    else
+        m.caption.translation = [20, artHeight + 14]
+        captionWidth = width - 40
+    end if
+    m.lineA.width = captionWidth
+    m.lineB.width = captionWidth
+    m.lineC.width = captionWidth
+
+    m.exploreCircle.translation = [Int((width - 72) / 2), Int(height / 2) - 72]
+    m.exploreArrow.translation = [Int((width - 42) / 2), Int(height / 2) - 57]
+    m.exploreLabel.translation = [0, Int(height / 2) + 18]
+    m.exploreLabel.width = width
+    onFocusChange()
+end sub
+
+' Focus amount 0..1: in a RowList, this card's focus within the row times the
+' row's focus while the list holds focus; in a MarkupGrid, the card's focus
+' while the grid holds focus.
+sub onFocusChange()
+    amount = 0.0
+    if m.top.gridHasFocus
+        amount = m.top.focusPercent
+    else if m.top.rowListHasFocus
+        amount = m.top.focusPercent * m.top.rowFocusPercent
+    end if
+    if m.kind = "cast"
+        ' Cast: only the amber ring shows focus (no scale or shadow).
+        m.castRing.visible = amount > 0.5
+        return
+    end if
+    scale = 1 + 0.05 * amount
+    m.lift.scale = [scale, scale]
+    m.outline.opacity = 0.9 * amount
+    m.shadow.opacity = amount
+    landscape = m.kind = "landscape"
+    if landscape
+        m.focusShade.opacity = 0.18 * amount
+        m.playIcon.opacity = amount
+    else
+        m.focusShade.opacity = 0
+        m.playIcon.opacity = 0
+    end if
+end sub

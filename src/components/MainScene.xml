@@ -1,12 +1,17 @@
 <?xml version="1.0" encoding="utf-8" ?>
 <component name="MainScene" extends="Scene">
+    <interface>
+        <function name="focusCurrentScreen" />
+    </interface>
     <script type="text/brightscript" uri="MainScene.bs" />
     <script type="text/brightscript" uri="MainSceneFeatures.bs" />
+    <script type="text/brightscript" uri="MainScenePlayer.bs" />
+    <script type="text/brightscript" uri="MainSceneDetail.bs" />
     <children>
         <Group id="screenHost" />
-        <HttpTask id="httpTask" />
-        <HttpTask id="progressTask" />
-        <HttpTask id="markersTask" />
+        <HttpTask id="httpTask" persistent="true" />
+        <HttpTask id="progressTask" persistent="true" everyRequest="true" />
+        <HttpTask id="markersTask" persistent="true" />
         <Audio id="themeAudio" />
         <Timer id="quickConnectTimer" repeat="false" duration="3" />
     </children>

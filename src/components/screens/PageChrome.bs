@@ -1,0 +1,35 @@
+' Shared page chrome for the browse screens, as on Tizen/webOS at 1.5x:
+' the top bar's entries for a shell tab, and the app bar (Back button, then
+' the page title in Fraunces 33) for pages outside the shell.
+
+' A shell screen's top bar entries plus the trailing profile entry (drawn as
+' the avatar).
+function navEntriesWithProfile(entries as dynamic, profileName as string) as object
+    result = []
+    if type(entries) = "roArray"
+        for each entry in entries
+            result.push(entry)
+        end for
+    end if
+    label = "Profile"
+    if profileName.len() > 0
+        label = profileName
+    end if
+    result.push({ id: "profile", label: label })
+    return result
+end function
+
+function hasNavEntries(entries as dynamic) as boolean
+    return type(entries) = "roArray" and entries.count() > 0
+end function
+
+' The app bar: Back at [36, 36] and the title beside it, centred on the
+' button's 57 px height.
+sub layoutAppBar(backButton as object, title as object)
+    backButton.translation = [36, 36]
+    title.font = prairieDisplayFont(33)
+    title.translation = [36 + backButton.width + 24, 36]
+    title.height = backButton.height
+    title.vertAlign = "center"
+    title.width = 1884 - (36 + backButton.width + 24)
+end sub

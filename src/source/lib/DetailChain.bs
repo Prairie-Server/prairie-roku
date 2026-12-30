@@ -44,4 +44,60 @@ namespace Prairie.DetailChain
         return { contentId: chain.originId, backRoute: chain.originBackRoute }
     end function
 
+    ' Where Back from an episode's page goes: its series, on the same season
+    ' with that episode focused. page is the series page on screen:
+    ' { contentId, backRoute, chain }. outer is the way back being replaced; it
+    ' is only kept when this series was itself reached from an episode's page.
+    function openEpisode(outer as dynamic, page as object, season as integer, episodeId as string) as object
+        kept = invalid
+        if page.chain <> invalid and page.chain.originBackRoute = "series"
+            kept = outer
+        end if
+        return {
+            seriesId: page.contentId,
+            backRoute: page.backRoute,
+            chain: page.chain,
+            season: season,
+            episodeId: episodeId,
+            outer: kept
+        }
+    end function
+
+    ' The page to show after the player: normally the one it was opened from.
+    ' An episode's page follows Next / autoplay to the episode watched last.
+    function afterPlayer(contentId as string, detail as dynamic, launch as dynamic) as string
+        if detail = invalid or launch = invalid or launch.watch = invalid or launch.contentId = invalid
+            return contentId
+        end if
+        watch = launch.watch
+        if detail.type <> "episode" or watch.type <> "episode"
+            return contentId
+        end if
+        if detail.series_id = invalid or watch.series_id = invalid or detail.series_id <> watch.series_id
+            return contentId
+        end if
+        return launch.contentId as string
+    end function
+
+    ' The season a series page opens on: the one asked for when the series
+    ' still has it, else its first; -1 when it has none.
+    function startSeason(seasons as dynamic, wanted as integer) as integer
+        first = -1
+        if type(seasons) <> "roArray"
+            return first
+        end if
+        for each season in seasons
+            if season.season_number <> invalid
+                number = season.season_number as integer
+                if number = wanted
+                    return number
+                end if
+                if first < 0
+                    first = number
+                end if
+            end if
+        end for
+        return first
+    end function
+
 end namespace

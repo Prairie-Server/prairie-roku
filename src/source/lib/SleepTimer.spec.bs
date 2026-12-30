@@ -1,0 +1,28 @@
+namespace tests
+    @suite("Prairie.SleepTimer")
+    class SleepTimerSuite extends rooibos.BaseTestSuite
+
+        @describe("presets and labels")
+        @it("labels minutes and hours")
+        sub _()
+            m.assertEqual(FormatJson(Prairie.SleepTimer.presets()), "[5,15,30,45,60,120]")
+            m.assertEqual(Prairie.SleepTimer.label(5), "5 min")
+            m.assertEqual(Prairie.SleepTimer.label(60), "1 hour")
+            m.assertEqual(Prairie.SleepTimer.label(120), "2 hours")
+        end sub
+
+        @describe("countdown")
+        @it("counts to the deadline")
+        sub _()
+            m.assertEqual(Prairie.SleepTimer.remainingSeconds(0, 100), 0)
+            m.assertEqual(Prairie.SleepTimer.remainingSeconds(100, 100), 0)
+            m.assertEqual(Prairie.SleepTimer.remainingSeconds(160, 100), 60)
+            m.assertEqual(Prairie.SleepTimer.formatCountdown(-5), "0:00")
+            m.assertEqual(Prairie.SleepTimer.formatCountdown(65), "1:05")
+            m.assertEqual(Prairie.SleepTimer.formatCountdown(600), "10:00")
+            m.assertEqual(Prairie.SleepTimer.formatCountdown(3725), "1:02:05")
+            m.assertEqual(Prairie.SleepTimer.formatCountdown(7200), "2:00:00")
+        end sub
+
+    end class
+end namespace

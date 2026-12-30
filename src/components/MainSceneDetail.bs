@@ -1,0 +1,388 @@
+' MainScene's item detail extras, as on Tizen/webOS (item_detail_screen.dart):
+' favourite, watchlist, add to collection, the audio / subtitle pickers, the
+' version picker, Start Over and the technical summary. Reads and writes run
+' on side requests (their own one-off HttpTasks), never on m.httpTask.
+import "pkg:/source/lib/ApiClient.bs"
+import "pkg:/source/lib/Watch.bs"
+import "pkg:/source/lib/Playback.bs"
+import "pkg:/source/lib/DetailActions.bs"
+
+sub resetDetailExtras()
+    m.detailExtras = {
+        favorite: false,
+        watchlist: false,
+        collectionsAllowed: false,
+        containsItemQuery: false,
+        watch: invalid,
+        watchTarget: "",
+        fileId: invalid,
+        audioIndex: -1,
+        subtitle: "auto",
+        isSeries: false,
+        versions: []
+    }
+    m.detailPicker = invalid
+    m.detailKeyboard = invalid
+end sub
+
+sub observeDetailExtras(screen as object)
+    resetDetailExtras()
+    screen.observeField("actionRequested", "onDetailAction")
+    screen.observeField("playTarget", "onDetailPlayTarget")
+end sub
+
+' Called once the title's detail is on screen.
+sub loadDetailExtras(detail as object)
+    extras = m.detailExtras
+    extras.favorite = Prairie.DetailActions.isFavorite(detail)
+    extras.watchlist = Prairie.DetailActions.inWatchlist(detail)
+    extras.isSeries = isSeriesDetail(detail)
+    extras.versions = []
+    if not extras.isSeries and type(detail.versions) = "roArray"
+        extras.versions = detail.versions
+        extras.fileId = Prairie.DetailActions.preferredFileId(detail)
+    end if
+    pushDetailOptions()
+    if m.session <> invalid
+        startSideRequest("detailCollectionsCaps", sideGet(Prairie.DetailActions.collectionsCapabilitiesPath()))
+    end if
+end sub
+
+' The tracks offered are those of the title Play would start.
+sub onDetailPlayTarget()
+    if m.route <> "detail" or m.screen = invalid or m.session = invalid
+        return
+    end if
+    target = m.screen.playTarget
+    if target = invalid or target.len() = 0 or target = m.detailExtras.watchTarget
+        return
+    end if
+    m.detailExtras.watchTarget = target
+    m.detailExtras.watch = invalid
+    m.detailExtras.audioIndex = -1
+    m.detailExtras.subtitle = "auto"
+    pushDetailOptions()
+    startSideRequest("detailWatch", sideGet(Prairie.Watch.watchPath(target)))
+end sub
+
+sub applyDetailWatch(response as object)
+    if response.ok <> true or m.route <> "detail" or type(response.data) <> "roAssociativeArray"
+        return
+    end if
+    m.detailExtras.watch = response.data
+    pushDetailOptions()
+end sub
+
+sub applyDetailCollectionsCaps(response as object)
+    if response.ok <> true or m.route <> "detail" or type(response.data) <> "roAssociativeArray"
+        return
+    end if
+    m.detailExtras.collectionsAllowed = response.data.allowed = true
+    m.detailExtras.containsItemQuery = response.data.contains_item = true
+    pushDetailOptions()
+end sub
+
+' The watch version Play would use: the chosen file for a movie, the first
+' for an episode.
+function detailPlaybackVersion() as dynamic
+    watch = m.detailExtras.watch
+    if watch = invalid
+        return invalid
+    end if
+    fileId = invalid
+    if not m.detailExtras.isSeries
+        fileId = m.detailExtras.fileId
+    end if
+    return Prairie.DetailActions.versionFor(watch.versions, fileId)
+end function
+
+function versionTracks(version as dynamic, key as string) as object
+    if type(version) = "roAssociativeArray" and type(version[key]) = "roArray"
+        return version[key]
+    end if
+    return []
+end function
+
+sub pushDetailOptions()
+    if m.route <> "detail" or m.screen = invalid
+        return
+    end if
+    extras = m.detailExtras
+    version = detailPlaybackVersion()
+    audio = versionTracks(version, "audio_tracks")
+    subtitles = versionTracks(version, "subtitle_tracks")
+    audioLabel = ""
+    if audio.count() > 1
+        audioLabel = Prairie.DetailActions.audioChoiceLabel(audio, extras.audioIndex)
+    end if
+    subtitleLabel = ""
+    if subtitles.count() > 0
+        subtitleLabel = Prairie.DetailActions.subtitleChoiceLabel(subtitles, extras.subtitle)
+    end if
+    resume = invalid
+    if extras.watch <> invalid
+        resume = Prairie.Playback.resumeSeconds(extras.watch)
+    end if
+    summaryVersion = version
+    if summaryVersion = invalid and not extras.isSeries
+        summaryVersion = Prairie.DetailActions.versionFor(extras.versions, extras.fileId)
+    end if
+    m.screen.options = {
+        startOver: resume <> invalid and resume > 0,
+        audioLabel: audioLabel,
+        subtitleLabel: subtitleLabel,
+        showVersion: extras.versions.count() > 1,
+        favorite: extras.favorite,
+        watchlist: extras.watchlist,
+        collections: extras.collectionsAllowed,
+        techSummary: Prairie.DetailActions.technicalSummary(summaryVersion)
+    }
+end sub
+
+' ---- Actions ----
+
+sub onDetailAction()
+    if m.route <> "detail" or m.screen = invalid or m.session = invalid
+        return
+    end if
+    action = m.screen.actionRequested
+    if action = "favorite"
+        toggleDetailFlag("favorite")
+    else if action = "watchlist"
+        toggleDetailFlag("watchlist")
+    else if action = "audio"
+        tracks = versionTracks(detailPlaybackVersion(), "audio_tracks")
+        openDetailPicker("audio", "Audio", Prairie.DetailActions.audioChoices(tracks))
+    else if action = "subtitles"
+        tracks = versionTracks(detailPlaybackVersion(), "subtitle_tracks")
+        openDetailPicker("subtitles", "Subtitles", Prairie.DetailActions.subtitleChoices(tracks))
+    else if action = "version"
+        rows = []
+        for each version in m.detailExtras.versions
+            if type(version) = "roAssociativeArray"
+                label = Prairie.DetailActions.versionLabel(version)
+                if version.file_id <> invalid and m.detailExtras.fileId <> invalid and version.file_id.toStr() = m.detailExtras.fileId.toStr()
+                    label = label + "  (current)"
+                end if
+                rows.push({ label: label, value: version.file_id, enabled: true })
+            end if
+        end for
+        openDetailPicker("version", "Version", rows)
+    else if action = "collection"
+        path = Prairie.DetailActions.collectionsListPath(m.detailContentId, m.detailExtras.containsItemQuery)
+        startSideRequest("detailCollections", sideGet(path))
+    end if
+end sub
+
+' Shows the new state at once; a failed write puts the old one back.
+sub toggleDetailFlag(flag as string)
+    target = not (m.detailExtras[flag] = true)
+    m.detailExtras[flag] = target
+    pushDetailOptions()
+    path = Prairie.DetailActions.favoritePath(m.detailContentId)
+    if flag = "watchlist"
+        path = Prairie.DetailActions.watchlistPath(m.detailContentId)
+    end if
+    method = "DELETE"
+    if target
+        method = "PUT"
+    end if
+    request = Prairie.Api.buildRequest(Prairie.Api.sessionOptions(m.session), path, method)
+    m.detailFlagWrite = { flag: flag, target: target, contentId: m.detailContentId }
+    startSideRequest("detailFlag:" + flag, request, false)
+end sub
+
+sub applyDetailFlag(flag as string, response as object)
+    if response.ok = true
+        return
+    end if
+    if m.route = "detail" and m.detailFlagWrite <> invalid and m.detailFlagWrite.flag = flag and m.detailFlagWrite.contentId = m.detailContentId
+        m.detailExtras[flag] = not m.detailFlagWrite.target
+        pushDetailOptions()
+        fallback = "Could not update favourites"
+        if flag = "watchlist"
+            fallback = "Could not update your watchlist"
+        end if
+        m.screen.errorText = responseMessage(response, fallback)
+    end if
+end sub
+
+' ---- Pickers ----
+
+sub openDetailPicker(kind as string, title as string, rows as object)
+    if rows.count() = 0
+        return
+    end if
+    dialog = CreateObject("roSGNode", "Dialog")
+    dialog.title = title
+    dialog.buttons = Prairie.DetailActions.rowLabels(rows)
+    dialog.observeField("buttonSelected", "onDetailPickerButton")
+    m.detailPicker = { dialog: dialog, kind: kind, rows: rows }
+    m.top.dialog = dialog
+end sub
+
+sub onDetailPickerButton()
+    picker = m.detailPicker
+    if picker = invalid
+        return
+    end if
+    index = picker.dialog.buttonSelected
+    if index < 0 or index >= picker.rows.count()
+        return
+    end if
+    row = picker.rows[index]
+    if row.enabled <> true
+        ' Listed so the viewer knows it exists, but it cannot be shown.
+        return
+    end if
+    picker.dialog.close = true
+    m.detailPicker = invalid
+    if m.route <> "detail"
+        return
+    end if
+    if picker.kind = "audio"
+        m.detailExtras.audioIndex = row.value
+    else if picker.kind = "subtitles"
+        m.detailExtras.subtitle = row.value
+    else if picker.kind = "version"
+        m.detailExtras.fileId = row.value
+        ' Track lists differ per file version.
+        m.detailExtras.audioIndex = -1
+        m.detailExtras.subtitle = "auto"
+    else if picker.kind = "collection"
+        pickDetailCollection(row)
+        return
+    end if
+    pushDetailOptions()
+end sub
+
+' ---- Collections ----
+
+sub applyDetailCollections(response as object)
+    if m.route <> "detail"
+        return
+    end if
+    if response.ok <> true
+        m.screen.errorText = responseMessage(response, "Could not load your collections")
+        return
+    end if
+    profileId = invalid
+    if m.session <> invalid
+        profileId = m.session.profileId
+    end if
+    collections = Prairie.DetailActions.editableCollections(response.data, m.detailExtras.collectionsAllowed, profileId)
+    openDetailPicker("collection", "Add to collection", Prairie.DetailActions.collectionChoices(collections))
+end sub
+
+' A collection that holds the title loses it; any other gains it; "New
+' collection…" asks for a name first.
+sub pickDetailCollection(row as object)
+    if row.value = invalid or (row.value as string).len() = 0
+        dialog = CreateObject("roSGNode", "StandardKeyboardDialog")
+        dialog.title = "New collection"
+        dialog.buttons = ["Create", "Cancel"]
+        dialog.observeField("buttonSelected", "onDetailCollectionName")
+        m.detailKeyboard = dialog
+        m.top.dialog = dialog
+        return
+    end if
+    writeDetailCollection(row.value as string, row.title as string, row.contains = true)
+end sub
+
+sub onDetailCollectionName()
+    dialog = m.detailKeyboard
+    if dialog = invalid
+        return
+    end if
+    m.detailKeyboard = invalid
+    dialog.close = true
+    if dialog.buttonSelected <> 0 or m.route <> "detail" or m.session = invalid
+        return
+    end if
+    name = (dialog.text as string).trim()
+    if name.len() = 0
+        return
+    end if
+    m.detailCollectionName = name
+    startSideRequest("detailCollectionCreate", sidePost(Prairie.DetailActions.collectionsPath(), Prairie.DetailActions.newCollectionBody(name)))
+end sub
+
+sub applyDetailCollectionCreate(response as object)
+    if m.route <> "detail"
+        return
+    end if
+    if response.ok <> true or type(response.data) <> "roAssociativeArray" or response.data.id = invalid
+        m.screen.errorText = responseMessage(response, "Could not create the collection")
+        return
+    end if
+    title = Prairie.DetailActions.collectionTitle(response.data)
+    writeDetailCollection(response.data.id.toStr(), title, false)
+end sub
+
+sub writeDetailCollection(collectionId as string, title as string, remove as boolean)
+    path = Prairie.DetailActions.collectionItemPath(collectionId, m.detailContentId)
+    options = Prairie.Api.sessionOptions(m.session)
+    if remove
+        request = Prairie.Api.buildRequest(options, path, "DELETE")
+    else
+        request = Prairie.Api.buildRequest(options, path, "PUT", FormatJson({ position: 0 }))
+    end if
+    m.detailCollectionWrite = { title: title, remove: remove }
+    startSideRequest("detailCollectionItem", request)
+end sub
+
+sub applyDetailCollectionItem(response as object)
+    write = m.detailCollectionWrite
+    m.detailCollectionWrite = invalid
+    if m.route <> "detail" or write = invalid
+        return
+    end if
+    if response.ok <> true
+        m.screen.errorText = responseMessage(response, "Could not update the collection")
+        return
+    end if
+    m.screen.errorText = ""
+    if write.remove
+        m.screen.noticeText = "Removed from “" + write.title + "”"
+    else
+        m.screen.noticeText = "Added to “" + write.title + "”"
+    end if
+end sub
+
+' ---- Play hand-off ----
+
+' The viewer's choices for contentId, or invalid when they made none for it.
+function detailPlayChoices(contentId as string) as dynamic
+    if m.route <> "detail" or m.detailExtras = invalid or m.detailExtras.watchTarget <> contentId
+        return invalid
+    end if
+    fileId = invalid
+    if not m.detailExtras.isSeries
+        fileId = m.detailExtras.fileId
+    end if
+    subtitle = invalid
+    if m.detailExtras.subtitle <> "auto"
+        subtitle = m.detailExtras.subtitle
+    end if
+    audioIndex = invalid
+    if m.detailExtras.audioIndex >= 0
+        audioIndex = m.detailExtras.audioIndex
+    end if
+    return { fileId: fileId, audioIndex: audioIndex, subtitleLanguage: subtitle }
+end function
+
+' The chosen file when the watch reply still lists it, else the usual pick.
+function launchFileId(watch as object) as dynamic
+    wanted = invalid
+    if m.playLaunch <> invalid and m.playLaunch.choices <> invalid
+        wanted = m.playLaunch.choices.fileId
+    end if
+    if wanted <> invalid and type(watch.versions) = "roArray"
+        for each version in watch.versions
+            if type(version) = "roAssociativeArray" and version.file_id <> invalid and version.file_id.toStr() = wanted.toStr()
+                return version.file_id
+            end if
+        end for
+    end if
+    return Prairie.Watch.selectPlaybackFileId(watch)
+end function
