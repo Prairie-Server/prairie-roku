@@ -1,0 +1,584 @@
+import "pkg:/source/lib/Theme.bs"
+import "pkg:/source/lib/WatchParty.bs"
+
+sub init()
+    m.backButton = m.top.findNode("backButton")
+    m.title = m.top.findNode("title")
+    m.message = m.top.findNode("message")
+    m.codeField = m.top.findNode("codeField")
+    m.alert = m.top.findNode("alert")
+    m.room = m.top.findNode("room")
+    m.code = m.top.findNode("code")
+    m.qrFrame = m.top.findNode("qrFrame")
+    m.qr = m.top.findNode("qr")
+    m.qrText = m.top.findNode("qrText")
+    m.people = m.top.findNode("people")
+    m.members = m.top.findNode("members")
+    m.heading = m.top.findNode("heading")
+    m.poster = m.top.findNode("poster")
+    m.name = m.top.findNode("name")
+    m.subtitle = m.top.findNode("subtitle")
+    m.empty = m.top.findNode("empty")
+    m.suggestionsHeading = m.top.findNode("suggestionsHeading")
+    m.suggestionsEmpty = m.top.findNode("suggestionsEmpty")
+    m.hostNote = m.top.findNode("hostNote")
+    m.buttonHost = m.top.findNode("buttonHost")
+    m.rowHost = m.top.findNode("rowHost")
+    m.colors = Prairie.Theme.colors()
+
+    ' What is on screen: the entries behind the buttons and suggestion rows.
+    m.buttons = []
+    m.rows = []
+    m.rowOffset = 0
+    m.visibleRows = 9
+    m.mode = ""
+    m.joining = false
+    m.localError = ""
+    m.picker = invalid
+    m.pickerActions = []
+    m.focusZone = "buttons"
+    m.focusId = ""
+
+    m.title.font = prairieDisplayFont(33)
+    m.title.translation = [54 + m.backButton.width + 24, 36]
+    m.message.font = prairieFont(27)
+    m.alert.font = prairieFont(21)
+    m.top.findNode("codeHeading").font = prairieFont(21)
+    m.code.font = prairieDisplayFont(42)
+    m.qrText.font = prairieFont(20)
+    m.people.font = prairieFont(24)
+    m.members.font = prairieFont(21)
+    m.heading.font = prairieFont(21)
+    m.name.font = prairieFont(27)
+    m.subtitle.font = prairieFont(21)
+    m.empty.font = prairieFont(24)
+    m.suggestionsHeading.font = prairieFont(24)
+    m.suggestionsEmpty.font = prairieFont(21)
+    m.hostNote.font = prairieFont(18)
+end sub
+
+sub onView()
+    view = m.top.view
+    if view = invalid
+        return
+    end if
+    if view.mode <> m.mode
+        m.mode = view.mode
+        m.joining = false
+        m.localError = ""
+        m.focusZone = "buttons"
+        m.focusId = ""
+        closePicker()
+    end if
+    paint()
+end sub
+
+sub paint()
+    view = m.top.view
+    if view = invalid
+        return
+    end if
+    inRoom = view.mode = "room"
+    m.room.visible = inRoom
+    m.message.visible = not inRoom
+    m.codeField.visible = view.mode = "hub" and m.joining
+    paintAlert(view, inRoom)
+    if inRoom
+        paintRoom(view)
+        setButtons(view.buttons, 660, 400)
+        setRows(view.suggestions)
+    else
+        m.message.text = messageFor(view)
+        setButtons(buttonsFor(view), 660, 510)
+        setRows([])
+    end if
+    restoreFocus()
+end sub
+
+function messageFor(view as object) as string
+    if view.mode = "checking"
+        return "Checking…"
+    end if
+    if view.mode = "hub"
+        return "Watch together, wherever everyone is. Playing, pausing and skipping stay in step on every screen."
+    end if
+    return view.text
+end function
+
+function buttonsFor(view as object) as object
+    if view.mode = "error"
+        return [entry("retry", "Try again", "refresh")]
+    end if
+    if view.mode = "ended"
+        buttons = []
+        if view.canRejoin = true
+            label = "Rejoin"
+            if view.busy = "join"
+                label = "Rejoining…"
+            end if
+            buttons.push(entry("rejoin", label, "refresh"))
+        end if
+        buttons.push(entry("dismiss", "OK", "check"))
+        return buttons
+    end if
+    if view.mode <> "hub"
+        return []
+    end if
+    if m.joining
+        label = "Join"
+        if view.busy = "join"
+            label = "Joining…"
+        end if
+        return [entry("submitCode", label, "check"), entry("cancelJoin", "Cancel", "arrow-left")]
+    end if
+    buttons = []
+    if view.canHost = true
+        label = "Host a party"
+        if view.busy = "create"
+            label = "Starting…"
+        end if
+        buttons.push(entry("create", label, "add"))
+    end if
+    buttons.push(entry("openJoin", "Join with a code", "person"))
+    return buttons
+end function
+
+function entry(id as string, label as string, icon as string) as object
+    return { id: id, label: label, icon: icon, action: { kind: id } }
+end function
+
+sub paintAlert(view as object, inRoom as boolean)
+    texts = []
+    if m.localError <> ""
+        texts.push(m.localError)
+    end if
+    if view.errorText <> ""
+        texts.push(view.errorText)
+    end if
+    m.alert.color = m.colors.danger
+    if texts.count() = 0
+        m.alert.color = m.colors.amber
+        if view.noticeText <> ""
+            texts.push(view.noticeText)
+        else if inRoom and view.notes.count() > 0
+            texts.push(view.notes[0])
+        end if
+    end if
+    m.alert.text = texts.join(" ")
+end sub
+
+sub paintRoom(view as object)
+    m.code.text = view.code
+    showQr = view.inviteUrl <> ""
+    m.qrFrame.visible = showQr
+    m.qrText.visible = showQr
+    if showQr and m.qr.text <> view.inviteUrl
+        m.qr.text = view.inviteUrl
+    end if
+    m.people.text = view.people
+    m.members.text = view.members.join(Chr(10))
+    m.hostNote.text = view.hostNote
+
+    title = view.title
+    known = title <> invalid
+    m.heading.text = view.heading
+    m.heading.visible = known
+    m.name.visible = known
+    m.subtitle.visible = known
+    m.empty.visible = not known
+    m.empty.text = view.emptyText
+    m.poster.visible = known and title.poster <> ""
+    if known
+        m.name.text = title.name
+        m.subtitle.text = title.subtitle
+        if m.poster.uri <> title.poster
+            m.poster.uri = title.poster
+        end if
+    end if
+    m.suggestionsEmpty.visible = view.suggestions.count() = 0
+end sub
+
+' ---- Buttons and rows ----
+
+' The nodes are kept while the same buttons are shown, so focus stays put.
+sub setButtons(entries as object, x as integer, y as integer)
+    syncNodes(m.buttonHost, entries.count())
+    m.buttons = entries
+    for i = 0 to entries.count() - 1
+        node = m.buttonHost.getChild(i)
+        node.minWidth = 560
+        setButton(node, entries[i])
+        node.primary = i = 0
+        node.translation = [x, y + i * 80]
+    end for
+end sub
+
+sub setButton(node as object, item as object)
+    if node.text <> item.label
+        node.text = item.label
+    end if
+    if node.icon <> item.icon
+        node.icon = item.icon
+    end if
+end sub
+
+sub setRows(rows as object)
+    m.rows = []
+    for each row in rows
+        icon = "film"
+        if row.voted
+            icon = "check"
+        end if
+        m.rows.push({ id: row.id, label: row.label, icon: icon, title: row.title, actions: row.actions })
+    end for
+    paintRows()
+end sub
+
+' Shows the window of rows that starts at m.rowOffset.
+sub paintRows()
+    count = m.rows.count()
+    if m.rowOffset > count - m.visibleRows
+        m.rowOffset = count - m.visibleRows
+    end if
+    if m.rowOffset < 0
+        m.rowOffset = 0
+    end if
+    shown = count - m.rowOffset
+    if shown > m.visibleRows
+        shown = m.visibleRows
+    end if
+    syncNodes(m.rowHost, shown)
+    for i = 0 to shown - 1
+        node = m.rowHost.getChild(i)
+        node.minWidth = 576
+        setButton(node, m.rows[m.rowOffset + i])
+        node.translation = [1290, 236 + i * 80]
+    end for
+end sub
+
+sub syncNodes(host as object, count as integer)
+    while host.getChildCount() > count
+        last = host.getChild(host.getChildCount() - 1)
+        if last.isInFocusChain()
+            m.backButton.setFocus(true)
+            m.lostFocus = true
+        end if
+        host.removeChild(last)
+    end while
+    while host.getChildCount() < count
+        host.createChild("PrairieButton")
+    end while
+end sub
+
+function indexOfId(list as object, id as string) as integer
+    for i = 0 to list.count() - 1
+        if list[i].id = id
+            return i
+        end if
+    end for
+    return -1
+end function
+
+' ---- Focus ----
+
+sub focusDefault()
+    m.focusZone = "buttons"
+    m.focusId = ""
+    m.wantsFocus = true
+    restoreFocus()
+end sub
+
+' Puts focus back on the same button or suggestion after a repaint. A screen
+' that was not focused yet stays that way.
+sub restoreFocus()
+    if m.wantsFocus <> true or m.picker <> invalid or m.keyboardTarget <> invalid
+        return
+    end if
+    if m.focusZone = "back" and m.lostFocus <> true
+        if not m.backButton.hasFocus()
+            m.backButton.setFocus(true)
+        end if
+        return
+    end if
+    m.lostFocus = false
+    if m.focusZone = "code" and m.codeField.visible
+        m.codeField.setFocus(true)
+        return
+    end if
+    if m.focusZone = "rows"
+        index = indexOfId(m.rows, m.focusId)
+        if index < 0 and m.rows.count() > 0
+            index = 0
+        end if
+        if index >= 0
+            focusRow(index)
+            return
+        end if
+    end if
+    if m.buttons.count() = 0
+        ' Nothing to press yet: Back holds focus until there is.
+        m.backButton.setFocus(true)
+        return
+    end if
+    index = -1
+    if m.focusZone = "buttons" and m.focusId <> ""
+        index = indexOfId(m.buttons, m.focusId)
+    end if
+    if index < 0
+        index = 0
+    end if
+    focusButton(index, m.focusId <> "")
+end sub
+
+' `chosen` remembers the button, so the focus follows it, not its place.
+sub focusButton(index as integer, chosen = true as boolean)
+    m.focusZone = "buttons"
+    if chosen
+        m.focusId = m.buttons[index].id
+    end if
+    m.buttonHost.getChild(index).setFocus(true)
+end sub
+
+sub focusRow(index as integer)
+    m.focusZone = "rows"
+    m.focusId = m.rows[index].id
+    if index < m.rowOffset
+        m.rowOffset = index
+        paintRows()
+    else if index >= m.rowOffset + m.visibleRows
+        m.rowOffset = index - m.visibleRows + 1
+        paintRows()
+    end if
+    m.rowHost.getChild(index - m.rowOffset).setFocus(true)
+end sub
+
+sub focusBack()
+    m.focusZone = "back"
+    m.focusId = ""
+    m.backButton.setFocus(true)
+end sub
+
+sub focusCode()
+    m.focusZone = "code"
+    m.focusId = ""
+    m.codeField.setFocus(true)
+end sub
+
+function focusedIndex(host as object) as integer
+    for i = 0 to host.getChildCount() - 1
+        if host.getChild(i).isInFocusChain()
+            return i
+        end if
+    end for
+    return -1
+end function
+
+' ---- Actions ----
+
+sub choose(item as object)
+    m.localError = ""
+    id = item.id
+    if id = "openJoin"
+        m.joining = true
+        m.focusZone = "code"
+        paint()
+        openKeyboard(m.codeField, "Party code")
+    else if id = "cancelJoin"
+        cancelJoin()
+    else if id = "submitCode"
+        submitCode()
+    else if id = "end"
+        openPicker("End this party? Playback stops for everyone.", [
+            { label: "Cancel" },
+            { label: "End party", action: { kind: "end" } }
+        ])
+    else
+        m.top.partyAction = item.action
+    end if
+end sub
+
+sub cancelJoin()
+    m.joining = false
+    m.localError = ""
+    m.focusZone = "buttons"
+    m.focusId = "openJoin"
+    paint()
+end sub
+
+sub submitCode()
+    code = Prairie.WatchParty.normalizeCode(m.codeField.text)
+    if not Prairie.WatchParty.isCode(code)
+        m.localError = "Enter the 8-character party code."
+        paint()
+        return
+    end if
+    m.localError = ""
+    m.top.partyAction = { kind: "join", code: code }
+end sub
+
+' Called by KeyboardInput once the code is typed.
+sub keyboardEntered(_field as object)
+    submitCode()
+end sub
+
+sub openRow(index as integer)
+    row = m.rows[index]
+    if row.actions.count() > 0
+        openPicker(row.title, row.actions)
+    end if
+end sub
+
+sub openPicker(title as string, actions as object)
+    closePicker()
+    items = []
+    for each item in actions
+        items.push({ label: item.label, checked: false })
+    end for
+    m.pickerActions = actions
+    m.picker = m.top.createChild("ListPicker")
+    m.picker.titleText = title
+    m.picker.items = items
+    m.picker.observeField("picked", "onPicked")
+    m.picker.observeField("closed", "closePicker")
+    m.picker.setFocus(true)
+end sub
+
+sub onPicked(event as object)
+    index = event.getData()
+    action = invalid
+    if index >= 0 and index < m.pickerActions.count()
+        action = m.pickerActions[index].action
+    end if
+    closePicker()
+    if action <> invalid
+        m.top.partyAction = action
+    end if
+end sub
+
+sub closePicker()
+    if m.picker = invalid
+        return
+    end if
+    m.top.removeChild(m.picker)
+    m.picker = invalid
+    m.pickerActions = []
+    restoreFocus()
+end sub
+
+' ---- Keys ----
+
+function onKeyEvent(key as string, press as boolean) as boolean
+    if not press
+        return false
+    end if
+    if key = "back"
+        if m.joining
+            cancelJoin()
+        else
+            m.top.backRequested = true
+        end if
+        return true
+    end if
+    if m.backButton.hasFocus()
+        return onBackKey(key)
+    end if
+    if m.codeField.isInFocusChain()
+        return onCodeKey(key)
+    end if
+    row = focusedIndex(m.rowHost)
+    if row >= 0
+        return onRowKey(key, row + m.rowOffset)
+    end if
+    button = focusedIndex(m.buttonHost)
+    if button >= 0
+        return onButtonKey(key, button)
+    end if
+    return false
+end function
+
+function onBackKey(key as string) as boolean
+    if key = "OK"
+        m.top.backRequested = true
+        return true
+    end if
+    if key = "down"
+        if m.codeField.visible
+            focusCode()
+        else if m.buttons.count() > 0
+            focusButton(0)
+        end if
+        return true
+    end if
+    return false
+end function
+
+function onCodeKey(key as string) as boolean
+    if key = "OK"
+        openKeyboard(m.codeField, "Party code")
+        return true
+    end if
+    if key = "up"
+        focusBack()
+        return true
+    end if
+    if key = "down"
+        focusButton(0)
+        return true
+    end if
+    return false
+end function
+
+function onButtonKey(key as string, index as integer) as boolean
+    if key = "OK"
+        m.focusId = m.buttons[index].id
+        choose(m.buttons[index])
+        return true
+    end if
+    if key = "up"
+        if index > 0
+            focusButton(index - 1)
+        else if m.codeField.visible
+            focusCode()
+        else
+            focusBack()
+        end if
+        return true
+    end if
+    if key = "down"
+        if index < m.buttons.count() - 1
+            focusButton(index + 1)
+        end if
+        return true
+    end if
+    if key = "right" and m.rows.count() > 0
+        focusRow(m.rowOffset)
+        return true
+    end if
+    return false
+end function
+
+function onRowKey(key as string, index as integer) as boolean
+    if key = "OK"
+        openRow(index)
+        return true
+    end if
+    if key = "up"
+        if index > 0
+            focusRow(index - 1)
+        else
+            focusBack()
+        end if
+        return true
+    end if
+    if key = "down"
+        if index < m.rows.count() - 1
+            focusRow(index + 1)
+        end if
+        return true
+    end if
+    if key = "left"
+        focusButton(0)
+        return true
+    end if
+    return false
+end function

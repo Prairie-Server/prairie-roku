@@ -135,6 +135,7 @@ sub pushDetailOptions()
         favorite: extras.favorite,
         watchlist: extras.watchlist,
         collections: extras.collectionsAllowed,
+        partyLabel: partyDetailLabel(),
         techSummary: Prairie.DetailActions.technicalSummary(summaryVersion)
     }
 end sub
@@ -168,6 +169,8 @@ sub onDetailAction()
             end if
         end for
         openDetailPicker("version", "Version", rows)
+    else if action = "party"
+        useDetailInParty()
     else if action = "collection"
         path = Prairie.DetailActions.collectionsListPath(m.detailContentId, m.detailExtras.containsItemQuery)
         startSideRequest("detailCollections", sideGet(path))

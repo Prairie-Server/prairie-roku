@@ -165,6 +165,9 @@ namespace Prairie.Playback
         if input.audioTrackIndex <> invalid and (input.audioTrackIndex as integer) >= 0
             body.audio_track_index = input.audioTrackIndex as integer
         end if
+        if input.allowAlternateVersions <> invalid and not (input.allowAlternateVersions as boolean)
+            body.allow_alternate_versions = false
+        end if
         return FormatJson(body)
     end function
 

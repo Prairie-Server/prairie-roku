@@ -350,11 +350,13 @@ end sub
 sub refreshControlRow()
     tracks = m.top.audioTracks
     options = m.top.qualityOptions
-    m.prevButton.visible = m.top.hasPrevious
-    m.nextButton.visible = m.top.hasNext
+    alone = not m.top.partyMode
+    m.prevButton.visible = m.top.hasPrevious and alone
+    m.nextButton.visible = m.top.hasNext and alone
+    m.sleepButton.visible = alone
     m.audioButton.visible = tracks <> invalid and tracks.count() > 1
     m.subtitlesButton.visible = m.captionTracks.count() > 0 or m.subtitleTracks.count() > 0
-    m.qualityButton.visible = options <> invalid and options.count() > 0
+    m.qualityButton.visible = alone and options <> invalid and options.count() > 0
     m.subtitlesButton.selected = m.captionTrack <> invalid or m.subtitleTrackName.len() > 0
     m.qualityButton.selected = LCase(m.top.activeQualityId) <> "original"
     m.sleepButton.selected = sleepSecondsLeft() > 0
@@ -444,6 +446,10 @@ sub activateRowButton(button as object)
 end sub
 
 sub togglePlay()
+    if m.top.partyMode
+        askPartyToggle()
+        return
+    end if
     if m.top.isPaused
         m.video.control = "resume"
         m.top.isPaused = false
@@ -461,6 +467,8 @@ sub paintProgress()
     position = m.top.positionSeconds
     if m.scrubTarget >= 0
         position = m.scrubTarget
+    else if m.top.partySeekTarget >= 0
+        position = m.top.partySeekTarget
     end if
     duration = m.top.durationSeconds
     m.elapsedLabel.text = Prairie.Trickplay.formatSeekTime(position)
@@ -559,6 +567,11 @@ end sub
 
 ' Show target now; commitScrub seeks there once the keys pause.
 sub holdScrub(target as float)
+    if not maySeekHere()
+        stopHold()
+        m.scrubTarget = -1.0
+        return
+    end if
     m.scrubTarget = target
     paintProgress()
     showSeekPreview(target)
@@ -626,7 +639,7 @@ sub commitScrub()
     end if
     target = m.scrubTarget
     m.scrubTarget = -1.0
-    seekMedia(target)
+    userSeek(target, "")
     paintProgress()
 end sub
 
@@ -667,7 +680,7 @@ end sub
 
 sub refreshSkip()
     segment = invalid
-    if not m.upNextVisible
+    if not m.upNextVisible and (not m.top.partyMode or m.top.partyMaySeek)
         segment = Prairie.Markers.activeSegment(m.top.markerSegments, m.top.positionSeconds)
     end if
     key = Prairie.Markers.segmentKey(segment)
@@ -697,10 +710,14 @@ sub skipActiveSegment()
         return
     end if
     target = Prairie.Markers.skipTarget(m.activeSkip, m.top.durationSeconds)
+    intent = ""
+    if m.activeSkip.kind = "intro" or m.activeSkip.kind = "recap"
+        intent = "skip_" + m.activeSkip.kind
+    end if
     m.activeSkip = invalid
     m.skipGroup.visible = false
     onOverlayHidden()
-    seekMedia(target)
+    userSeek(target, intent)
 end sub
 
 ' ---- Up Next ---------------------------------------------------------------
@@ -721,7 +738,7 @@ end sub
 ' Shows on entering the trailing credits / preview run (or one countdown
 ' before the end) when there is a next episode; seeking back hides it.
 sub updateUpNext(seconds as float)
-    if m.switching or m.ended or m.reanchoring
+    if m.top.partyMode or m.switching or m.ended or m.reanchoring
         return
     end if
     start = -1.0
@@ -888,7 +905,7 @@ end sub
 ' Previous / next (resume) or Up Next (from 0:00): MainScene loads it and
 ' replaces this player.
 sub requestEpisode(kind as string)
-    if m.switching
+    if m.switching or m.top.partyMode
         return
     end if
     if kind = "previous" and not m.top.hasPrevious
@@ -1560,6 +1577,9 @@ sub onStallTick()
 end sub
 
 sub evaluateQualityStepDown()
+    if m.top.partyMode
+        return
+    end if
     autoInCharge = LCase(m.top.activeQualityId) = "auto" or m.autoLowered
     now = nowMs()
     if not Prairie.BufferingQuality.shouldLower(m.buffering, now, autoInCharge)
@@ -1646,6 +1666,9 @@ sub onStreamUrl()
     Prairie.BufferingQuality.onSourceStart(m.buffering, nowMs())
     m.progressTimer.control = "start"
     m.top.isPaused = false
+    if m.top.partyMode
+        startPartyStream()
+    end if
     refreshStatus()
     refreshStats()
     if m.zone <> "picker"
@@ -1704,7 +1727,11 @@ sub onPosition()
     if m.reanchoring
         return
     end if
-    m.top.positionSeconds = mediaTimeline().origin + m.video.position
+    position = mediaTimeline().origin + m.video.position
+    if m.top.partyMode and not acceptPartyPosition(position)
+        return
+    end if
+    m.top.positionSeconds = position
     m.positionMs = nowMs()
     refreshSkip()
     updateUpNext(m.top.positionSeconds)
@@ -1720,7 +1747,7 @@ sub onVideoState()
     state = m.video.state
     if state = "playing"
         m.top.isPaused = false
-        if m.top.startPosition > 0 and m.started
+        if m.top.startPosition > 0 and m.started and m.partyPrimed <> true
             ' Seek once after start when resume is requested.
             if m.video.position < 1 and m.top.startPosition > 1
                 Prairie.BufferingQuality.onSeek(m.buffering, nowMs())
@@ -1743,6 +1770,9 @@ sub onVideoState()
         ' to the debug console.
         showVideoError()
     end if
+    if m.top.partyMode
+        onPartyVideoState(state)
+    end if
     onBufferingState(state)
     refreshSpinner()
     refreshStatus()
@@ -1756,6 +1786,10 @@ sub onPlaybackEnded()
         return
     end if
     m.ended = true
+    if m.top.partyMode
+        ' The room decides what comes next.
+        return
+    end if
     if m.top.hasNext and m.top.autoPlayNext and not m.upNextDismissed
         requestEpisode("upnext")
         return
@@ -1800,7 +1834,9 @@ sub refreshStatus()
     if m.top.activeQualityId.len() > 0
         parts.push(qualityLabel(m.top.activeQualityId))
     end if
-    if m.top.isPaused
+    if m.top.partyStatus.len() > 0
+        parts.push(m.top.partyStatus)
+    else if m.top.isPaused
         parts.push("Paused")
     end if
     m.status.text = parts.join(" · ")
@@ -1817,9 +1853,11 @@ sub seekBy(delta as integer)
     base = m.top.positionSeconds
     if m.scrubTarget >= 0
         base = m.scrubTarget
+    else if m.top.partySeekTarget >= 0
+        base = m.top.partySeekTarget
     end if
     nextPos = Prairie.Timeline.clamp(base + delta, m.top.durationSeconds)
-    if m.top.canReanchor and not canSeekHere(nextPos)
+    if m.top.partyMode or (m.top.canReanchor and not canSeekHere(nextPos))
         ' A new stream is slow to open: wait for the presses to pause.
         holdScrub(nextPos)
         return

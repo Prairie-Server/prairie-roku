@@ -1,0 +1,428 @@
+namespace tests
+    @suite("Prairie.PartySync")
+    class PartySyncSuite extends rooibos.BaseTestSuite
+
+        private state as object
+        private ctx as object
+
+        protected override sub beforeEach()
+            m.state = Prairie.PartySync.newState()
+            m.ctx = {
+                now: 100000#,
+                serverNow: 500000#,
+                connected: true,
+                connection: 1,
+                echoedSession: "s1",
+                room: {
+                    phase: "playing", playbackState: "playing", selectionRevision: 3, generation: 10,
+                    isPaused: false, isHost: false, upNext: false, mayPlayPause: true, maySeek: true,
+                    selfReady: true, selfCatchingUp: false
+                },
+                sample: {
+                    sessionId: "s1", selectionRevision: 3, position: 10#, sampledAt: 100000#, duration: 1000#,
+                    playWhenReady: false, isPlaying: false, status: "ready", seekPending: false,
+                    reachStart: 0#, reachEnd: -1#
+                }
+            }
+        end sub
+
+        private function command(id as string, action as string, playbackState as string, position as double) as object
+            return {
+                commandId: id, sessionId: "s1", selectionRevision: 3, action: action,
+                playbackState: playbackState, position: position, executeAt: m.ctx.serverNow
+            }
+        end function
+
+        private sub advance(ms as integer)
+            m.ctx.now += ms
+            m.ctx.serverNow += ms
+        end sub
+
+        private function kinds(effects as object) as string
+            names = []
+            for each effect in effects
+                if effect.kind = "send"
+                    names.Push(effect.frame.type)
+                else
+                    names.Push(effect.kind)
+                end if
+            end for
+            return names.Join(",")
+        end function
+
+        ' Attached, playing in step with the room from 10 s.
+        private sub follow()
+            Prairie.PartySync.advance(m.state, m.ctx)
+            Prairie.PartySync.accept(m.state, m.ctx, m.command("c0", "play", "playing", 10#))
+            Prairie.PartySync.advance(m.state, m.ctx)
+            m.ctx.sample.playWhenReady = true
+            m.ctx.sample.isPlaying = true
+        end sub
+
+        @describe("requests")
+        @it("asks the room to pause at the current position")
+        sub _()
+            effects = Prairie.PartySync.requestPlaying(m.ctx, false)
+            m.assertEqual(effects[0].frame.action, "pause")
+            m.assertTrue(effects[0].frame.is_paused)
+            m.assertEqual(effects[0].frame.position_seconds, 10#)
+            m.assertEqual(Prairie.PartySync.requestPlaying(m.ctx, true)[0].frame.action, "play")
+        end sub
+
+        @it("does not play past the end")
+        sub _()
+            m.ctx.sample.status = "ended"
+            m.assertEqual(Prairie.PartySync.requestPlaying(m.ctx, true).Count(), 0)
+        end sub
+
+        @it("explains a refusal")
+        sub _()
+            m.ctx.room.mayPlayPause = false
+            m.assertEqual(Prairie.PartySync.requestPlaying(m.ctx, true)[0].text, "Only the host can do that")
+            m.ctx.connected = false
+            m.assertEqual(Prairie.PartySync.requestSeek(m.state, m.ctx, 5#, "")[0].text, "Reconnecting to the party…")
+            m.ctx.room = invalid
+            m.assertEqual(Prairie.PartySync.requestSeek(m.state, m.ctx, 5#, "").Count(), 0)
+        end sub
+
+        @it("asks for a seek and remembers it until answered")
+        sub _()
+            effects = Prairie.PartySync.requestSeek(m.state, m.ctx, 50#, "skip_intro")
+            m.assertEqual(effects[0].frame.action, "seek")
+            m.assertEqual(effects[0].frame.intent, "skip_intro")
+            m.assertEqual(m.state.seekTarget, 50#)
+            m.assertEqual(Prairie.PartySync.requestSeek(m.state, m.ctx, -1#, "").Count(), 0)
+            ' A new title forgets it; so does time.
+            Prairie.PartySync.advance(m.state, m.ctx)
+            m.assertInvalid(m.state.seekTarget)
+            Prairie.PartySync.requestSeek(m.state, m.ctx, 50#, "")
+            m.advance(5000)
+            Prairie.PartySync.advance(m.state, m.ctx)
+            m.assertInvalid(m.state.seekTarget)
+        end sub
+
+        @it("clears the wanted position when the room's seek arrives")
+        sub _()
+            Prairie.PartySync.advance(m.state, m.ctx)
+            Prairie.PartySync.requestSeek(m.state, m.ctx, 50#, "")
+            Prairie.PartySync.accept(m.state, m.ctx, m.command("c1", "seek", "paused", 50#))
+            effects = Prairie.PartySync.advance(m.state, m.ctx)
+            m.assertEqual(m.kinds(effects), "setPlaying,seek")
+            m.assertInvalid(m.state.seekTarget)
+        end sub
+
+        @describe("commands")
+        @it("waits for the server time of a command")
+        sub _()
+            command = m.command("c1", "play", "playing", 10#)
+            command.executeAt = m.ctx.serverNow + 400
+            m.assertInvalid(Prairie.PartySync.dueIn(m.state, m.ctx))
+            Prairie.PartySync.accept(m.state, m.ctx, command)
+            m.assertEqual(Prairie.PartySync.dueIn(m.state, m.ctx), 400#)
+            m.assertFalse(m.kinds(Prairie.PartySync.advance(m.state, m.ctx)).Instr("setPlaying") >= 0)
+            m.advance(400)
+            m.assertEqual(Prairie.PartySync.dueIn(m.state, m.ctx), 0#)
+            m.assertEqual(m.kinds(Prairie.PartySync.advance(m.state, m.ctx)), "setPlaying")
+            command.executeAt = m.ctx.serverNow + 60000
+            command.commandId = "c2"
+            Prairie.PartySync.accept(m.state, m.ctx, command)
+            m.assertEqual(Prairie.PartySync.dueIn(m.state, m.ctx), 5000#)
+        end sub
+
+        @it("takes each command once")
+        sub _()
+            m.follow()
+            Prairie.PartySync.accept(m.state, m.ctx, m.command("c0", "play", "playing", 10#))
+            m.assertInvalid(m.state.pending)
+            Prairie.PartySync.accept(m.state, m.ctx, m.command("", "play", "playing", 10#))
+            m.assertInvalid(m.state.pending)
+        end sub
+
+        @it("goes to a far position and plays")
+        sub _()
+            Prairie.PartySync.accept(m.state, m.ctx, m.command("c1", "play", "playing", 300#))
+            effects = Prairie.PartySync.advance(m.state, m.ctx)
+            m.assertEqual(m.kinds(effects), "seek,setPlaying")
+            m.assertEqual(effects[0].seconds, 300#)
+            m.assertTrue(effects[1].value)
+        end sub
+
+        @it("pauses while the server time is unknown and says so once")
+        sub _()
+            m.ctx.serverNow = invalid
+            effects = Prairie.PartySync.accept(m.state, m.ctx, m.command("c1", "play", "playing", 10#))
+            m.assertFalse(effects[0].value)
+        end sub
+
+        @it("tells the viewer when the clock stays unknown")
+        sub _()
+            command = m.command("c1", "play", "playing", 10#)
+            m.ctx.serverNow = invalid
+            Prairie.PartySync.accept(m.state, m.ctx, command)
+            m.ctx.now += 3000
+            m.assertEqual(Prairie.PartySync.advance(m.state, m.ctx)[0].text, "Can't sync with the party yet")
+            m.assertNotEqual(m.kinds(Prairie.PartySync.advance(m.state, m.ctx)), "notice")
+        end sub
+
+        @it("holds a command until the player exists, then drops one that no longer fits")
+        sub _()
+            sample = m.ctx.sample
+            m.ctx.sample = invalid
+            Prairie.PartySync.accept(m.state, m.ctx, m.command("c1", "play", "playing", 10#))
+            m.assertEqual(Prairie.PartySync.advance(m.state, m.ctx).Count(), 0)
+            m.assertTrue(m.state.pending <> invalid)
+            m.ctx.sample = sample
+            m.state.pending.command.sessionId = "other"
+            Prairie.PartySync.advance(m.state, m.ctx)
+            m.assertInvalid(m.state.pending)
+            Prairie.PartySync.accept(m.state, m.ctx, m.command("c2", "play", "playing", 10#))
+            m.ctx.connection = 2
+            Prairie.PartySync.advance(m.state, m.ctx)
+            m.assertInvalid(m.state.pending)
+            command = m.command("c3", "play", "playing", 10#)
+            command.selectionRevision = 2
+            Prairie.PartySync.accept(m.state, m.ctx, command)
+            Prairie.PartySync.advance(m.state, m.ctx)
+            m.assertInvalid(m.state.pending)
+        end sub
+
+        @it("waits up to five seconds for a seek in progress")
+        sub _()
+            m.ctx.sample.seekPending = true
+            Prairie.PartySync.accept(m.state, m.ctx, m.command("c1", "pause", "paused", 10#))
+            Prairie.PartySync.advance(m.state, m.ctx)
+            m.assertTrue(m.state.pending <> invalid)
+            m.advance(5000)
+            m.assertEqual(m.kinds(Prairie.PartySync.advance(m.state, m.ctx)), "setPlaying")
+        end sub
+
+        @it("keeps a command that arrived just before its title")
+        sub _()
+            Prairie.PartySync.advance(m.state, m.ctx)
+            command = m.command("c1", "play", "playing", 10#)
+            command.selectionRevision = 4
+            command.executeAt = m.ctx.serverNow + 1000
+            Prairie.PartySync.accept(m.state, m.ctx, command)
+            m.ctx.room.selectionRevision = 4
+            Prairie.PartySync.advance(m.state, m.ctx)
+            m.assertTrue(m.state.pending <> invalid)
+            m.ctx.room.selectionRevision = 5
+            Prairie.PartySync.advance(m.state, m.ctx)
+            m.assertInvalid(m.state.pending)
+            m.ctx.room.phase = "lobby"
+            Prairie.PartySync.advance(m.state, m.ctx)
+            m.assertInvalid(m.state.revision)
+        end sub
+
+        @describe("attaching")
+        @it("attaches the session and repeats until confirmed")
+        sub _()
+            m.ctx.echoedSession = ""
+            m.assertEqual(m.kinds(Prairie.PartySync.advance(m.state, m.ctx)), "attach_session")
+            m.assertEqual(Prairie.PartySync.advance(m.state, m.ctx).Count(), 0)
+            m.advance(2000)
+            m.assertEqual(m.kinds(Prairie.PartySync.advance(m.state, m.ctx)), "attach_session")
+            m.ctx.sample.sessionId = "s2"
+            m.assertEqual(Prairie.PartySync.advance(m.state, m.ctx).Count(), 0)
+            m.advance(500)
+            m.assertEqual(m.kinds(Prairie.PartySync.advance(m.state, m.ctx)), "attach_session")
+            m.ctx.connection = 2
+            m.assertEqual(m.kinds(Prairie.PartySync.advance(m.state, m.ctx)), "attach_session")
+        end sub
+
+        @it("sends nothing without a session or a player")
+        sub _()
+            m.ctx.sample.sessionId = ""
+            m.assertEqual(Prairie.PartySync.advance(m.state, m.ctx).Count(), 0)
+            m.ctx.sample = invalid
+            m.assertEqual(Prairie.PartySync.advance(m.state, m.ctx).Count(), 0)
+        end sub
+
+        @describe("waiting for everyone")
+        @it("answers a waiting command once the player is there")
+        sub _()
+            Prairie.PartySync.advance(m.state, m.ctx)
+            m.ctx.room.playbackState = "waiting"
+            m.ctx.room.selfReady = false
+            Prairie.PartySync.accept(m.state, m.ctx, m.command("c1", "seek", "waiting", 100#))
+            m.assertEqual(m.kinds(Prairie.PartySync.advance(m.state, m.ctx)), "setPlaying,seek")
+            m.assertFalse(m.kinds(Prairie.PartySync.advance(m.state, m.ctx)).Instr("ready") >= 0)
+            m.ctx.room.isHost = true
+            m.ctx.sample.position = 98#
+            effects = Prairie.PartySync.advance(m.state, m.ctx)
+            m.assertEqual(m.kinds(effects), "ready,state_report")
+            m.assertEqual(effects[0].frame.command_id, "c1")
+            m.assertTrue(effects[1].frame.is_ready)
+            m.advance(100)
+            m.assertEqual(Prairie.PartySync.advance(m.state, m.ctx).Count(), 0)
+            m.ctx.room.generation = 11
+            m.ctx.room.selfReady = true
+            Prairie.PartySync.advance(m.state, m.ctx)
+            m.assertInvalid(m.state.readiness)
+        end sub
+
+        @it("reports ready when it caught up")
+        sub _()
+            m.follow()
+            m.ctx.room.selfCatchingUp = true
+            m.ctx.room.selfReady = false
+            m.assertStringContains(m.kinds(Prairie.PartySync.advance(m.state, m.ctx)), "ready")
+            m.ctx.room.selfReady = true
+            Prairie.PartySync.advance(m.state, m.ctx)
+            m.assertInvalid(m.state.catchUpSentAt)
+        end sub
+
+        @it("reports a stall once")
+        sub _()
+            m.follow()
+            m.ctx.sample.status = "buffering"
+            m.ctx.sample.isPlaying = false
+            m.assertEqual(Prairie.PartySync.advance(m.state, m.ctx).Count(), 0)
+            m.advance(2000)
+            m.assertEqual(m.kinds(Prairie.PartySync.advance(m.state, m.ctx)), "buffering")
+            m.assertEqual(Prairie.PartySync.advance(m.state, m.ctx).Count(), 0)
+        end sub
+
+        @it("stays quiet while the next title is prepared")
+        sub _()
+            m.ctx.room.upNext = true
+            m.assertEqual(Prairie.PartySync.advance(m.state, m.ctx).Count(), 0)
+        end sub
+
+        @describe("reports")
+        @it("names the command once the player follows it")
+        sub _()
+            m.follow()
+            m.assertEqual(Prairie.PartySync.advance(m.state, m.ctx).Count(), 0)
+            m.advance(1600)
+            m.ctx.sample.position = 11.6#
+            m.ctx.sample.sampledAt = m.ctx.now
+            effects = Prairie.PartySync.advance(m.state, m.ctx)
+            m.assertEqual(m.kinds(effects), "state_report")
+            m.assertEqual(effects[0].frame.command_id, "c0")
+            m.assertFalse(effects[0].frame.is_paused)
+        end sub
+
+        @it("reports anyway when the player does not follow in time")
+        sub _()
+            m.follow()
+            m.ctx.sample.playWhenReady = false
+            m.ctx.sample.isPlaying = false
+            m.advance(3000)
+            effects = Prairie.PartySync.advance(m.state, m.ctx)
+            m.assertEqual(m.kinds(effects), "state_report")
+            m.assertFalse(effects[0].frame.DoesExist("command_id"))
+        end sub
+
+        @describe("staying in step")
+        @it("leaves small gaps and closes larger ones")
+        sub _()
+            m.follow()
+            m.advance(2000)
+            m.ctx.sample.position = 11#
+            m.ctx.sample.sampledAt = m.ctx.now
+            m.assertEqual(m.kinds(Prairie.PartySync.advance(m.state, m.ctx)).Instr("seek"), -1)
+            m.advance(2000)
+            effects = Prairie.PartySync.advance(m.state, m.ctx)
+            m.assertEqual(effects[0].kind, "seek")
+            m.assertEqual(Int(effects[0].seconds), 14)
+            ' The seek landed two seconds behind: aim further ahead next time.
+            m.advance(2000)
+            m.ctx.sample.position = 14#
+            m.ctx.sample.sampledAt = m.ctx.now
+            effects = Prairie.PartySync.advance(m.state, m.ctx)
+            m.assertEqual(Int(m.state.lead.seconds), 2)
+            m.assertEqual(effects[0].kind, "seek")
+            m.assertEqual(Int(effects[0].seconds), 18)
+        end sub
+
+        @it("opens new streams sparingly")
+        sub _()
+            m.ctx.sample.reachEnd = 20#
+            Prairie.PartySync.advance(m.state, m.ctx)
+            Prairie.PartySync.accept(m.state, m.ctx, m.command("c1", "play", "playing", 300#))
+            m.assertEqual(m.kinds(Prairie.PartySync.advance(m.state, m.ctx)), "seek,setPlaying")
+            m.ctx.sample.playWhenReady = true
+            m.ctx.sample.isPlaying = true
+            m.ctx.sample.position = 300#
+            m.advance(1000)
+            m.ctx.sample.sampledAt = m.ctx.now
+            Prairie.PartySync.advance(m.state, m.ctx)
+            m.assertInvalid(m.state.budget.startedAt)
+            m.assertEqual(m.state.budget.lastLoadSeconds, 1#)
+            Prairie.PartySync.accept(m.state, m.ctx, m.command("c2", "play", "playing", 600#))
+            m.assertEqual(m.kinds(Prairie.PartySync.advance(m.state, m.ctx)), "setPlaying")
+            m.assertTrue(m.state.deferredReload)
+            m.advance(10000)
+            effects = Prairie.PartySync.advance(m.state, m.ctx)
+            m.assertEqual(effects[0].kind, "seek")
+            m.assertEqual(Int(effects[0].seconds), 611)
+            m.assertFalse(m.state.deferredReload)
+        end sub
+
+        @it("gives up a delayed reload once the room paused or the player is there")
+        sub _()
+            m.follow()
+            m.state.deferredReload = true
+            Prairie.PartySync.advance(m.state, m.ctx)
+            m.assertFalse(m.state.deferredReload)
+            m.state.deferredReload = true
+            m.state.reference.playing = false
+            Prairie.PartySync.advance(m.state, m.ctx)
+            m.assertFalse(m.state.deferredReload)
+            m.state.deferredReload = true
+            m.state.reference = invalid
+            Prairie.PartySync.advance(m.state, m.ctx)
+            m.assertFalse(m.state.deferredReload)
+        end sub
+
+        @it("decides how to close a gap")
+        sub _()
+            sample = { playWhenReady: true, isPlaying: true, reachStart: 0#, reachEnd: 50# }
+            m.assertEqual(Prairie.PartySync.decide(9#, true, sample, 10#), "seekOrReload")
+            m.assertEqual(Prairie.PartySync.decide(1#, true, sample, 10#), "none")
+            m.assertEqual(Prairie.PartySync.decide(2#, true, sample, 10#), "seek")
+            m.assertEqual(Prairie.PartySync.decide(2#, true, sample, 60#), "seekOrReload")
+            sample.isPlaying = false
+            m.assertEqual(Prairie.PartySync.decide(2#, true, sample, 60#), "none")
+            m.assertEqual(Prairie.PartySync.decide(9#, false, sample, 60#), "seekOrReload")
+            m.assertEqual(Prairie.PartySync.decide(2#, false, sample, 10#), "seek")
+            m.assertEqual(Prairie.PartySync.decide(2#, false, sample, 60#), "none")
+        end sub
+
+        @describe("budget and lead")
+        @it("waits longer after every reload")
+        sub _()
+            budget = Prairie.PartySync.newBudget()
+            m.assertEqual(Prairie.PartySync.beginReload(budget, 95#, 0#, 100#, true), 95#)
+            m.assertFalse(Prairie.PartySync.reloadAllowed(budget, 0#))
+            Prairie.PartySync.landReload(budget, 12000#)
+            m.assertEqual(budget.nextAllowedAt, 22000#)
+            m.assertEqual(Prairie.PartySync.beginReload(budget, 95#, 22000#, 100#, true), 100#)
+            Prairie.PartySync.expireReload(budget, 23000#)
+            m.assertTrue(budget.startedAt <> invalid)
+            Prairie.PartySync.expireReload(budget, 52000#)
+            m.assertEqual(budget.nextAllowedAt, 72000#)
+            budget.attempts = 9
+            Prairie.PartySync.finishReload(budget, 0#)
+            m.assertEqual(budget.nextAllowedAt, 60000#)
+            Prairie.PartySync.settleReloads(budget)
+            m.assertEqual(budget.attempts, 0)
+        end sub
+
+        @it("keeps the lead within bounds and backs off")
+        sub _()
+            lead = Prairie.PartySync.newLead()
+            Prairie.PartySync.leadLanded(lead, 9#)
+            m.assertEqual(lead.seconds, 4#)
+            for i = 1 to 6
+                Prairie.PartySync.leadLanded(lead, -9#)
+            end for
+            m.assertEqual(lead.seconds, 0#)
+            m.assertEqual(lead.intervalMs, 16000#)
+            Prairie.PartySync.leadLanded(lead, 0.5#)
+            m.assertEqual(lead.intervalMs, 1000#)
+        end sub
+
+    end class
+end namespace

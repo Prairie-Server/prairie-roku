@@ -81,6 +81,7 @@ sub resetFeatureCacheForSession()
     m.requestsKnown = false
     m.requestFeatures = Prairie.RequestDetail.featuresFromStatus(invalid)
     m.brandCache = {}
+    forgetPartyServer()
 end sub
 
 ' ---- Side requests ----
@@ -170,6 +171,8 @@ sub onSideResponse(event as object)
     end if
     if kind = "themeSettings"
         applyThemeSettings(response)
+    else if kind.left(6) = "party:"
+        applyPartyResponse(kind.mid(6), response)
     else if kind = "themeGrant"
         applyThemeGrant(response)
     else if kind = "detailBoxSet"
@@ -362,6 +365,7 @@ sub onDetailLoaded(detail as object)
     m.screen.trailers = Prairie.Trailers.railEntries(detail)
     loadDetailExtras(detail)
     startThemeMusicFor(detail)
+    probeParty()
     m.detailBoxSet = invalid
     if detail.type <> invalid and LCase(detail.type as string) = "movie" and m.session <> invalid
         startSideRequest("detailBoxSet", sideGet(Prairie.BoxSets.itemBoxSetPath(m.detailContentId)))

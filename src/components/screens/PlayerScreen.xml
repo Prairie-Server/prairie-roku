@@ -71,8 +71,21 @@
         <field id="sleepDeadline" type="int" value="0" />
         <function name="focusDefault" />
         <function name="stopPlayback" />
+        <!-- Watch Party: MainScene applies the room's commands with the
+             functions; the viewer's own presses leave through partyRequest. -->
+        <field id="partyMode" type="boolean" value="false" onChange="onPartyMode" />
+        <field id="partyMayPlayPause" type="boolean" value="false" />
+        <field id="partyMaySeek" type="boolean" value="false" onChange="onPartyView" />
+        <field id="partySeekTarget" type="float" value="-1" onChange="onPartyView" />
+        <field id="partyStatus" type="string" value="" onChange="onPartyView" />
+        <field id="partyNotice" type="string" value="" alwaysNotify="true" onChange="onPartyNotice" />
+        <field id="partyRequest" type="assocarray" alwaysNotify="true" />
+        <function name="partySample" />
+        <function name="partySeek" />
+        <function name="partySetPlaying" />
     </interface>
     <script type="text/brightscript" uri="PlayerScreen.bs" />
+    <script type="text/brightscript" uri="PlayerScreenParty.bs" />
     <script type="text/brightscript" uri="pkg:/components/Fonts.bs" />
     <children>
         <Video id="video" width="1920" height="1080" translation="[0,0]" />

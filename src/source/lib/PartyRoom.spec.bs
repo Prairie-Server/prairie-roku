@@ -1,0 +1,171 @@
+namespace tests
+    @suite("Prairie.PartyRoom")
+    class PartyRoomSuite extends rooibos.BaseTestSuite
+
+        private state as object
+
+        protected override sub beforeEach()
+            m.state = Prairie.PartyRoom.newState()
+        end sub
+
+        private function room(generation as integer, phase as string) as object
+            raw = ParseJson(`{"room_id":"r1","playback_state":"playing","selection_mode":"vote","attached_session_id":"s1"}`)
+            raw["generation"] = generation
+            raw["phase"] = phase
+            return raw
+        end function
+
+        private function reply(generation as integer, phase as string, token as string) as object
+            raw = ParseJson("{}")
+            raw["room"] = m.room(generation, phase)
+            raw["room_access_token"] = token
+            return raw
+        end function
+
+        private sub enter()
+            Prairie.PartyRoom.acceptAccess(m.state, m.reply(5, "playing", "t1"), 0, 1000#)
+        end sub
+
+        private function tokenFor(seconds as integer) as string
+            bytes = CreateObject("roByteArray")
+            bytes.FromAsciiString(`{"exp":` + seconds.ToStr() + "}")
+            return "h." + bytes.ToBase64String() + ".s"
+        end function
+
+        @describe("room replies")
+        @it("enters a room and keeps the newest state")
+        sub _()
+            m.assertEqual(Prairie.PartyRoom.acceptAccess(m.state, invalid, 0, 0#), "ignored")
+            m.enter()
+            m.assertEqual(m.state.roomId, "r1")
+            m.assertEqual(m.state.token, "t1")
+            m.assertEqual(Prairie.PartyRoom.acceptAccess(m.state, m.reply(4, "lobby", ""), 0, 2000#), "ok")
+            m.assertEqual(m.state.room.generation, 5)
+            m.assertEqual(Prairie.PartyRoom.acceptAccess(m.state, m.reply(6, "lobby", ""), 0, 2000#), "ok")
+            m.assertEqual(m.state.room.generation, 6)
+            m.assertEqual(Prairie.PartyRoom.acceptAccess(m.state, m.reply(7, "ended", ""), 0, 2000#), "ended")
+        end sub
+
+        @it("ignores another room")
+        sub _()
+            m.enter()
+            other = m.reply(9, "lobby", "")
+            other["room"]["room_id"] = "r2"
+            m.assertEqual(Prairie.PartyRoom.acceptAccess(m.state, other, 0, 0#), "ignored")
+        end sub
+
+        @it("plans when to renew the token")
+        sub _()
+            Prairie.PartyRoom.planRenewal(m.state, "opaque", 1000#)
+            m.assertTrue(m.state.renewAt = 3601000)
+            Prairie.PartyRoom.planRenewal(m.state, "opaque", 1000#)
+            m.assertTrue(m.state.renewAt = 31000)
+            Prairie.PartyRoom.planRenewal(m.state, m.tokenFor(1000), 1000#)
+            m.assertTrue(m.state.renewAt = 640000)
+            Prairie.PartyRoom.planRenewal(m.state, m.tokenFor(10), 1000#)
+            m.assertTrue(m.state.renewAt = 31000)
+        end sub
+
+        @it("takes snapshots in order")
+        sub _()
+            m.enter()
+            m.assertEqual(Prairie.PartyRoom.snapshot(m.state, {}), "broken")
+            m.assertEqual(Prairie.PartyRoom.snapshot(m.state, m.room(4, "playing")), "ignored")
+            m.assertEqual(Prairie.PartyRoom.snapshot(m.state, m.room(6, "playing")), "ok")
+            m.assertEqual(m.state.echoedSession, "s1")
+            m.assertEqual(m.state.snapshots, 1)
+            m.assertEqual(Prairie.PartyRoom.snapshot(m.state, m.room(7, "ended")), "ended")
+            other = m.room(8, "playing")
+            other["room_id"] = "r2"
+            m.assertEqual(Prairie.PartyRoom.snapshot(m.state, other), "ignored")
+        end sub
+
+        @it("keeps this profile's votes over a broadcast")
+        sub _()
+            m.enter()
+            m.assertTrue(Prairie.PartyRoom.broadcastSuggestions(m.state, []))
+            Prairie.PartyRoom.setSuggestions(m.state, ParseJson(`[{"id":"a","voted_by_me":true}]`))
+            m.assertFalse(Prairie.PartyRoom.broadcastSuggestions(m.state, ParseJson(`[{"id":"a"},{"id":"b"}]`)))
+            m.assertTrue(m.state.suggestions[0].votedByMe)
+            m.assertFalse(m.state.suggestions[1].votedByMe)
+        end sub
+
+        @describe("the connection")
+        @it("waits longer after each failure, then gives up")
+        sub _()
+            m.enter()
+            waits = []
+            for i = 1 to 5
+                waits.push(Prairie.PartyRoom.socketClosed(m.state, 2000#, 0))
+            end for
+            m.assertEqual(FormatJson(waits), "[500,1000,2000,5000,5000]")
+            m.assertEqual(Prairie.PartyRoom.socketClosed(m.state, 200000#, 0), -1)
+        end sub
+
+        @it("returns at once after a stable connection")
+        sub _()
+            m.enter()
+            Prairie.PartyRoom.socketOpened(m.state, 1000#)
+            m.assertTrue(m.state.connected)
+            Prairie.PartyRoom.snapshot(m.state, m.room(6, "playing"))
+            m.assertEqual(Prairie.PartyRoom.socketClosed(m.state, 40000#, 0), 0)
+            m.assertFalse(m.state.connected)
+        end sub
+
+        @it("reads a refused ticket")
+        sub _()
+            m.assertEqual(Prairie.PartyRoom.ticketRefused(m.state, 404), "notFound")
+            m.assertEqual(Prairie.PartyRoom.ticketRefused(m.state, 409), "ended")
+            m.assertEqual(Prairie.PartyRoom.ticketRefused(m.state, 422), "unauthorized")
+            m.assertEqual(Prairie.PartyRoom.ticketRefused(m.state, 403), "refresh")
+            m.assertEqual(Prairie.PartyRoom.ticketRefused(m.state, 403), "unauthorized")
+            m.assertEqual(Prairie.PartyRoom.ticketRefused(m.state, 503), "retry")
+        end sub
+
+        @it("pings fast at first, then slowly")
+        sub _()
+            m.assertFalse(Prairie.PartyRoom.takePing(m.state, 0#))
+            Prairie.PartyRoom.socketOpened(m.state, 1000#)
+            for i = 0 to 3
+                m.assertTrue(Prairie.PartyRoom.takePing(m.state, 1000# + i * 2000))
+            end for
+            m.assertFalse(Prairie.PartyRoom.takePing(m.state, 9000#))
+            m.assertTrue(Prairie.PartyRoom.takePing(m.state, 22000#))
+        end sub
+
+        @it("learns the server's time from a pong")
+        sub _()
+            frame = ParseJson(`{"client_sent_at":"1970-01-01T00:00:01.000Z","server_received_at":"1970-01-01T00:00:11.050Z","server_sent_at":"1970-01-01T00:00:11.050Z"}`)
+            Prairie.PartyRoom.pong(m.state, frame, 1100#)
+            context = Prairie.PartyRoom.syncContext(m.state, invalid, 1100#)
+            m.assertTrue(context.serverNow = 11100)
+            Prairie.PartyRoom.pong(m.state, {}, 1200#)
+            m.assertEqual(m.state.samples.count(), 1)
+        end sub
+
+        @describe("notices")
+        @it("announces each action once, only while playing")
+        sub _()
+            frame = ParseJson(`{"event_id":"e1","actor_name":"Ana","action":"pause"}`)
+            m.enter()
+            m.assertEqual(Prairie.PartyRoom.activityNotice(m.state, frame), "Ana paused")
+            m.assertEqual(Prairie.PartyRoom.activityNotice(m.state, frame), "")
+            for i = 1 to 70
+                frame["event_id"] = "n" + i.ToStr()
+                Prairie.PartyRoom.activityNotice(m.state, frame)
+            end for
+            m.assertEqual(m.state.seenActivity.count(), 64)
+            m.state.room.phase = "lobby"
+            frame["event_id"] = "last"
+            m.assertEqual(Prairie.PartyRoom.activityNotice(m.state, frame), "")
+        end sub
+
+        @it("names why a room closed")
+        sub _()
+            m.assertEqual(Prairie.PartyRoom.closeReason("not_found"), "notFound")
+            m.assertEqual(Prairie.PartyRoom.closeReason("ended"), "ended")
+            m.assertEqual(Prairie.PartyRoom.closeReason("host_left"), "hostLeft")
+        end sub
+
+    end class
+end namespace

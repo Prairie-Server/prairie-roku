@@ -1,0 +1,77 @@
+namespace tests
+    @suite("Prairie.PartyClock")
+    class PartyClockSuite extends rooibos.BaseTestSuite
+
+        @describe("ISO instants")
+        @it("reads whole seconds, fractions and offsets")
+        sub _()
+            base = Prairie.PartyClock.parseIso("2026-01-02T03:04:05Z")
+            m.assertTrue(base <> invalid)
+            m.assertEqual(Int(Prairie.PartyClock.parseIso("2026-01-02T03:04:05.250Z") - base), 250)
+            m.assertEqual(Int(Prairie.PartyClock.parseIso("2026-01-02T03:04:05.250987654Z") - base), 250)
+            m.assertEqual(Int(Prairie.PartyClock.parseIso("2026-01-02T05:04:05+02:00") - base), 0)
+            m.assertEqual(Int(Prairie.PartyClock.parseIso("2026-01-02T01:34:05-01:30") - base), 0)
+        end sub
+
+        @it("rejects anything else")
+        sub _()
+            m.assertInvalid(Prairie.PartyClock.parseIso(invalid))
+            m.assertInvalid(Prairie.PartyClock.parseIso(12))
+            m.assertInvalid(Prairie.PartyClock.parseIso("soon"))
+        end sub
+
+        @it("writes what it reads")
+        sub _()
+            text = "2026-01-02T03:04:05.007Z"
+            m.assertEqual(Prairie.PartyClock.formatIso(Prairie.PartyClock.parseIso(text)), text)
+        end sub
+
+        @it("reads this device's clock")
+        sub _()
+            m.assertTrue(Prairie.PartyClock.nowMs() > 1000000000000#)
+        end sub
+
+        @describe("server time")
+        @it("is unknown without samples or with old ones")
+        sub _()
+            m.assertInvalid(Prairie.PartyClock.serverNow([], 1000#))
+            samples = Prairie.PartyClock.addSample([], 0#, 100#, 100#, 20#)
+            m.assertInvalid(Prairie.PartyClock.serverNow(samples, 700000#))
+        end sub
+
+        @it("takes the offset of the quickest exchange")
+        sub _()
+            samples = Prairie.PartyClock.addSample([], 0#, 5100#, 5100#, 200#)
+            samples = Prairie.PartyClock.addSample(samples, 1000#, 6010#, 6010#, 1020#)
+            samples = Prairie.PartyClock.addSample(samples, 2000#, 7150#, 7150#, 2300#)
+            m.assertEqual(samples.Count(), 3)
+            m.assertEqual(Int(Prairie.PartyClock.serverNow(samples, 3000#)), 8000)
+        end sub
+
+        @it("drops impossible exchanges")
+        sub _()
+            m.assertEqual(Prairie.PartyClock.addSample([], 0#, 100#, 90#, 20#).Count(), 0)
+            m.assertEqual(Prairie.PartyClock.addSample([], 0#, 100#, 100#, 6000#).Count(), 0)
+            m.assertEqual(Prairie.PartyClock.addSample([], 10#, 100#, 100#, 0#).Count(), 0)
+            m.assertEqual(Prairie.PartyClock.addSample([], 1#, 100#, 100#, 0#).Count(), 1)
+        end sub
+
+        @it("starts over when a clock was changed")
+        sub _()
+            samples = Prairie.PartyClock.addSample([], 0#, 5010#, 5010#, 20#)
+            samples = Prairie.PartyClock.addSample(samples, 1000#, 91010#, 91010#, 1020#)
+            m.assertEqual(samples.Count(), 1)
+            m.assertEqual(Int(samples[0].offset), 90000)
+        end sub
+
+        @it("keeps the last eight")
+        sub _()
+            samples = []
+            for i = 0 to 10
+                samples = Prairie.PartyClock.addSample(samples, i * 1000#, i * 1000# + 10, i * 1000# + 10, i * 1000# + 20)
+            end for
+            m.assertEqual(samples.Count(), 8)
+        end sub
+
+    end class
+end namespace

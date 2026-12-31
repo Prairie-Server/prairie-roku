@@ -7,6 +7,7 @@
     <script type="text/brightscript" uri="MainSceneFeatures.bs" />
     <script type="text/brightscript" uri="MainScenePlayer.bs" />
     <script type="text/brightscript" uri="MainSceneDetail.bs" />
+    <script type="text/brightscript" uri="MainSceneWatchParty.bs" />
     <children>
         <Group id="screenHost" />
         <HttpTask id="httpTask" persistent="true" />
@@ -14,5 +15,7 @@
         <HttpTask id="markersTask" persistent="true" />
         <Audio id="themeAudio" />
         <Timer id="quickConnectTimer" repeat="false" duration="3" />
+        <Timer id="partyTimer" repeat="true" duration="0.25" />
+        <Timer id="partyCommandTimer" repeat="false" duration="0.05" />
     </children>
 </component>

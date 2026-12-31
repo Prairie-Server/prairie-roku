@@ -1,0 +1,400 @@
+namespace tests
+    @suite("Prairie.WatchParty")
+    class WatchPartySuite extends rooibos.BaseTestSuite
+
+        private raw as object
+        private caps as object
+
+        protected override sub beforeEach()
+            m.raw = ParseJson(`{"room_id":"r1","phase":"lobby","playback_state":"idle","selection_mode":"host_pick",
+                "selection_revision":2,"selected_content_id":"c1","selected_file_id":5,"code":"ABCDEFGH",
+                "guest_control_policy":"host_only","is_paused":false,"anchor_position_seconds":12.5,"generation":7,
+                "member_count":2,"host_connected":true,"self_role":"host","attached_session_id":"s1",
+                "invite_path":"/rooms/join?code=ABCDEFGH","self_can_manage_room":true,"self_can_control_transport":true,
+                "members":[{"user_id":"u1","profile_id":"p1","display_name":"Ana","is_host":true,"is_self":true,"connected":true},
+                {"user_id":"u2","profile_id":"p2","display_name":" ","connected":true,"lobby_ready":true}]}`)
+            m.caps = Prairie.WatchParty.parseCapabilities(m.roomCaps(), m.playCaps())
+        end sub
+
+        private function roomCaps() as object
+            return ParseJson(`{"state":"available","socket_protocol":"prairie.room.v2","connection_replaced":true,"allowed":true,
+                "staged_selection":true,"lobby_ready":true,"selection_mode_switch":true,"vote_host_override":true,"stop_playback":true}`)
+        end function
+
+        private function playCaps() as object
+            return ParseJson(`{"state":"available","allowed":true,"features":["watch_party_coordinator_v1","other","fixed_media_file_v1"]}`)
+        end function
+
+        private function room() as object
+            return Prairie.WatchParty.parseRoom(m.raw)
+        end function
+
+        private function guest() as object
+            m.raw["self_role"] = "guest"
+            m.raw["self_can_manage_room"] = false
+            m.raw["self_can_control_transport"] = false
+            return m.room()
+        end function
+
+        private function suggestion() as object
+            list = ParseJson(`[{"id":"s1","room_id":"r1","content_id":"c9","title":"Heat","suggester_user_id":"u1","suggester_profile_id":"p1","vote_count":2,"created_at":"2026-01-02"}]`)
+            return Prairie.WatchParty.parseSuggestions(list, "r1")[0]
+        end function
+
+        private function buttonIds(view as object) as string
+            ids = []
+            for each button in view.buttons
+                ids.push(button.id)
+            end for
+            return ids.join(",")
+        end function
+
+        @describe("reading replies")
+        @it("falls back on missing or wrong values")
+        sub _()
+            m.assertEqual(Prairie.WatchParty.textOf(invalid, "a"), "")
+            m.assertEqual(Prairie.WatchParty.textOf({ a: 5 }, "a"), "")
+            m.assertEqual(Prairie.WatchParty.numberOf(invalid, "a", 3), 3)
+            m.assertEqual(Prairie.WatchParty.numberOf({ a: "x" }, "a", 3), 3)
+            m.assertTrue(Prairie.WatchParty.flagOf(invalid, "a", true))
+            m.assertTrue(Prairie.WatchParty.flagOf({ a: "x" }, "a", true))
+            m.assertEqual(Prairie.WatchParty.listOf({ a: "x" }, "a").count(), 0)
+            m.assertEqual(Prairie.WatchParty.oneOf("x", ["a"]), "unknown")
+        end sub
+
+        @it("reads a room and its members")
+        sub _()
+            m.assertInvalid(Prairie.WatchParty.parseRoom(invalid))
+            m.assertInvalid(Prairie.WatchParty.parseRoom({}))
+            room = m.room()
+            m.assertEqual(room.roomId, "r1")
+            m.assertEqual(room.fileId, 5)
+            m.assertEqual(room.generation, 7)
+            m.assertTrue(room.isHost)
+            m.assertFalse(room.mayPlayPause)
+            m.assertEqual(room.members[1].name, "Guest")
+            m.assertEqual(room.me.userId, "u1")
+        end sub
+
+        @it("says who may steer playback and who is catching up")
+        sub _()
+            m.raw["phase"] = "playing"
+            m.raw["playback_state"] = "playing"
+            m.assertTrue(m.room().mayPlayPause)
+            m.assertTrue(m.room().maySeek)
+            m.assertFalse(m.room().selfCatchingUp)
+            m.raw["self_ignore_wait"] = true
+            m.assertTrue(m.room().selfCatchingUp)
+            m.raw["up_next"] = {}
+            m.assertFalse(m.room().mayPlayPause)
+        end sub
+
+        @it("sorts suggestions by votes, then age")
+        sub _()
+            list = ParseJson(`[{"id":"a","title":"A","vote_count":1,"created_at":"2"},{"id":"b","vote_count":1,"created_at":"1"},
+                {"id":"c","title":"C","vote_count":12,"created_at":"3"},{"id":"d","room_id":"other"},{"title":"no id"}]`)
+            out = Prairie.WatchParty.parseSuggestions(list, "r1")
+            m.assertEqual(out.count(), 3)
+            m.assertEqual(out[0].id + out[1].id + out[2].id, "cba")
+            m.assertEqual(out[1].title, "Untitled")
+        end sub
+
+        @it("reads a transport command")
+        sub _()
+            raw = ParseJson(`{"command_id":"k","session_id":"s1","selection_revision":2,"action":"seek","playback_state":"playing","position_seconds":4.5,"execute_at":"1970-01-01T00:00:01.500Z"}`)
+            command = Prairie.WatchParty.parseCommand(raw)
+            m.assertEqual(command.action, "seek")
+            m.assertTrue(command.executeAt = 1500)
+            raw["execute_at"] = "soon"
+            m.assertInvalid(Prairie.WatchParty.parseCommand(raw))
+        end sub
+
+        @describe("availability")
+        @it("needs both servers' features and permission")
+        sub _()
+            m.assertTrue(m.caps.usable)
+            m.assertTrue(m.caps.stopPlayback)
+            unsupported = Prairie.WatchParty.unsupportedText()
+            notAllowed = Prairie.WatchParty.notAllowedText()
+            m.assertEqual(Prairie.WatchParty.parseCapabilities(invalid, invalid).reason, unsupported)
+            room = m.roomCaps()
+            room["allowed"] = false
+            m.assertEqual(Prairie.WatchParty.parseCapabilities(room, m.playCaps()).reason, notAllowed)
+            m.assertEqual(Prairie.WatchParty.parseCapabilities(m.roomCaps(), {}).reason, unsupported)
+            play = m.playCaps()
+            play["features"] = ["fixed_media_file_v1"]
+            m.assertEqual(Prairie.WatchParty.parseCapabilities(m.roomCaps(), play).reason, unsupported)
+            play["allowed"] = false
+            m.assertEqual(Prairie.WatchParty.parseCapabilities(m.roomCaps(), play).reason, notAllowed)
+        end sub
+
+        @it("needs Roku OS 16")
+        sub _()
+            m.assertTrue(Prairie.WatchParty.osSupported("16"))
+            m.assertFalse(Prairie.WatchParty.osSupported("15"))
+            m.assertTrue(Prairie.WatchParty.osSupported(17))
+            m.assertFalse(Prairie.WatchParty.osSupported(invalid))
+            m.assertStringContains(Prairie.WatchParty.oldRokuText(), "Roku OS 16")
+        end sub
+
+        @describe("codes and invites")
+        @it("cleans, checks and formats codes")
+        sub _()
+            m.assertEqual(Prairie.WatchParty.normalizeCode(" abcd-efgh "), "ABCDEFGH")
+            m.assertTrue(Prairie.WatchParty.isCode("abcd efgh"))
+            m.assertFalse(Prairie.WatchParty.isCode("ABC"))
+            m.assertFalse(Prairie.WatchParty.isCode("ABCDEFG0"))
+            m.assertEqual(Prairie.WatchParty.formatCode("ABCDEFGH"), "ABCD EFGH")
+            m.assertEqual(Prairie.WatchParty.formatCode("ABC"), "ABC")
+        end sub
+
+        @it("builds invite and socket addresses")
+        sub _()
+            m.assertEqual(Prairie.WatchParty.inviteUrl("https://a.test/", "/rooms/join?code=X"), "https://a.test/rooms/join?code=X")
+            m.assertEqual(Prairie.WatchParty.inviteUrl("https://a.test", "//evil.test"), "")
+            m.assertEqual(Prairie.WatchParty.socketUrl("https://a.test/", "r1"), "wss://a.test/api/v2/watch-together/rooms/r1/ws")
+            m.assertEqual(Prairie.WatchParty.socketUrl("http://a.test:80", "r1"), "ws://a.test:80/api/v2/watch-together/rooms/r1/ws")
+            m.assertEqual(Prairie.WatchParty.socketProtocols("t"), "prairie.room.v2,prairie.ticket.t")
+        end sub
+
+        @describe("who may do what")
+        @it("gives the host the lobby controls")
+        sub _()
+            can = Prairie.WatchParty.rules(m.room(), m.caps, true, false)
+            m.assertTrue(can.canStage)
+            m.assertTrue(can.canStart)
+            m.assertTrue(can.canEnd)
+            m.assertFalse(can.canReady)
+            busy = Prairie.WatchParty.rules(m.room(), m.caps, true, true)
+            m.assertFalse(busy.canStart)
+            m.raw["preparation_pending"] = true
+            m.assertFalse(Prairie.WatchParty.rules(m.room(), m.caps, true, false).canStart)
+        end sub
+
+        @it("limits guests")
+        sub _()
+            can = Prairie.WatchParty.rules(m.guest(), m.caps, true, false)
+            m.assertFalse(can.canStage)
+            m.assertTrue(can.canReady)
+            m.assertTrue(can.canSuggest)
+            m.assertFalse(can.canEnd)
+        end sub
+
+        @it("lets the host or the suggester remove a suggestion")
+        sub _()
+            suggestion = m.suggestion()
+            m.assertTrue(Prairie.WatchParty.canRemove(m.room(), suggestion))
+            guest = m.guest()
+            m.assertTrue(Prairie.WatchParty.canRemove(guest, suggestion))
+            suggestion.profileId = "p7"
+            m.assertFalse(Prairie.WatchParty.canRemove(guest, suggestion))
+            guest.me = invalid
+            m.assertFalse(Prairie.WatchParty.canRemove(guest, suggestion))
+        end sub
+
+        @describe("texts")
+        @it("labels the detail button")
+        sub _()
+            m.assertEqual(Prairie.WatchParty.detailLabel(invalid, invalid), "")
+            m.assertEqual(Prairie.WatchParty.detailLabel(m.caps, invalid), "Watch Party")
+            m.assertEqual(Prairie.WatchParty.detailLabel(m.caps, m.room()), "Add to party")
+            m.assertEqual(Prairie.WatchParty.detailLabel(m.caps, m.guest()), "Suggest to party")
+            m.raw["phase"] = "ended"
+            m.assertEqual(Prairie.WatchParty.detailLabel(m.caps, m.room()), "")
+            m.caps.stagedSelection = false
+            m.assertEqual(Prairie.WatchParty.detailLabel(m.caps, invalid), "")
+        end sub
+
+        @it("explains errors")
+        @params(404, "room_ended", "This party has ended.")
+        @params(403, "profile_verification_required", "Unlock this profile again to use Watch Party.")
+        @params(0, "", "Couldn't reach the server. Try again.")
+        @params(404, "", "No party found. Check the code.")
+        @params(500, "", "Something went wrong. Try again.")
+        sub _(status as integer, code as string, expected as string)
+            m.assertEqual(Prairie.WatchParty.errorText(status, code), expected)
+        end sub
+
+        @it("explains why a party ended")
+        @params("hostLeft", true, "The party has ended.")
+        @params("hostLeft", false, "The host left, so the party has ended.")
+        @params("connectionReplaced", false, "You joined this party on another device.")
+        @params("connectionLost", false, "Lost the connection to the party.")
+        @params("unauthorized", false, "You no longer have access to this party.")
+        @params("ended", false, "The party has ended.")
+        sub _(reason as string, wasHost as boolean, expected as string)
+            m.assertEqual(Prairie.WatchParty.endText(reason, wasHost), expected)
+        end sub
+
+        @it("offers to rejoin only when that can work")
+        sub _()
+            m.assertTrue(Prairie.WatchParty.canRejoin("connectionLost", "ABCDEFGH"))
+            m.assertFalse(Prairie.WatchParty.canRejoin("connectionLost", ""))
+            m.assertFalse(Prairie.WatchParty.canRejoin("hostLeft", "ABCDEFGH"))
+        end sub
+
+        @it("joins names")
+        sub _()
+            m.assertEqual(Prairie.WatchParty.joinNames([]), "")
+            m.assertEqual(Prairie.WatchParty.joinNames(["A"]), "A")
+            m.assertEqual(Prairie.WatchParty.joinNames(["A", "B"]), "A and B")
+            m.assertEqual(Prairie.WatchParty.joinNames(["A", "B", "C"]), "A, B, and C")
+            m.assertEqual(Prairie.WatchParty.joinNames(["A", "B", "C", "D"]), "A, B, and 2 others")
+        end sub
+
+        @it("says who the room waits for")
+        sub _()
+            m.assertEqual(Prairie.WatchParty.waitingText(invalid), "")
+            m.raw["phase"] = "playing"
+            m.raw["playback_state"] = "waiting"
+            m.assertEqual(Prairie.WatchParty.waitingText(m.room()), "Waiting for the party…")
+            m.raw["members"][1]["is_syncing"] = true
+            m.assertEqual(Prairie.WatchParty.waitingText(m.room()), "Waiting for Guest…")
+        end sub
+
+        @it("counts and describes people")
+        sub _()
+            m.assertEqual(Prairie.WatchParty.peopleText(1), "1 person here")
+            m.assertEqual(Prairie.WatchParty.peopleText(3), "3 people here")
+            m.assertEqual(Prairie.WatchParty.votesText(1), "1 vote")
+            room = m.room()
+            m.assertEqual(Prairie.WatchParty.memberText(room.members[0], room), "Ana (you) · Host")
+            m.assertEqual(Prairie.WatchParty.memberText(room.members[1], room), "Guest · Ready")
+            room.members[1].lobbyReady = false
+            m.assertEqual(Prairie.WatchParty.memberText(room.members[1], room), "Guest")
+            room.phase = "playing"
+            room.members[1].isSyncing = true
+            m.assertEqual(Prairie.WatchParty.memberText(room.members[1], room), "Guest · Catching up")
+            room.members[1].connected = false
+            m.assertEqual(Prairie.WatchParty.memberText(room.members[1], room), "Guest · Away")
+        end sub
+
+        @it("explains an empty lobby")
+        sub _()
+            m.assertStringContains(Prairie.WatchParty.emptyText(m.room()), "Add to party")
+            guest = m.guest()
+            m.assertEqual(Prairie.WatchParty.emptyText(guest), "Waiting for the host to pick something.")
+            guest.selectionMode = "vote"
+            m.assertStringContains(Prairie.WatchParty.emptyText(guest), "Suggest a title")
+        end sub
+
+        @it("announces what others do")
+        @params("Ana", "play", "Ana pressed play")
+        @params(" ", "pause", "Someone paused")
+        @params("Ana", "seek", "Ana moved to another point")
+        @params("Ana", "join", "")
+        sub _(name as string, action as string, expected as string)
+            m.assertEqual(Prairie.WatchParty.activityText(name, action), expected)
+        end sub
+
+        @it("describes a title")
+        sub _()
+            m.assertEqual(Prairie.WatchParty.titleSubtitle(ParseJson(`{"series_title":"The Wire","season_number":1,"episode_number":2,"year":2002}`)), "The Wire · S1 E2")
+            m.assertEqual(Prairie.WatchParty.titleSubtitle({ year: 1999 }), "1999")
+            m.assertEqual(Prairie.WatchParty.titleSubtitle({}), "")
+        end sub
+
+        @describe("requests")
+        @it("reads when a token expires")
+        sub _()
+            bytes = CreateObject("roByteArray")
+            bytes.FromAsciiString(`{"exp":2000}`)
+            body = bytes.ToBase64String().Replace("=", "")
+            m.assertTrue(Prairie.WatchParty.tokenExpiry("h." + body + ".s") = 2000000)
+            m.assertInvalid(Prairie.WatchParty.tokenExpiry("nope"))
+            m.assertInvalid(Prairie.WatchParty.tokenExpiry("h.AAAA.s"))
+            bytes.FromAsciiString(`{"sub":"x"}`)
+            m.assertInvalid(Prairie.WatchParty.tokenExpiry("h." + bytes.ToBase64String() + ".s"))
+        end sub
+
+        @it("turns actions into requests")
+        @params("create", "POST", "/rooms", false)
+        @params("join", "POST", "/join", false)
+        @params("end", "DELETE", "/rooms/r1", false)
+        @params("stage", "PUT", "/rooms/r1/staged-selection", false)
+        @params("start", "POST", "/rooms/r1/playback/start", false)
+        @params("stop", "POST", "/rooms/r1/playback/stop", false)
+        @params("mode", "PATCH", "/rooms/r1/selection-mode", false)
+        @params("policy", "PATCH", "/rooms/r1/policy", false)
+        @params("suggest", "POST", "/rooms/r1/suggestions", true)
+        @params("promote", "POST", "/rooms/r1/suggestions/promote", true)
+        @params("remove", "DELETE", "/rooms/r1/suggestions/s1", true)
+        @params("vote", "POST", "/rooms/r1/suggestions/s1/vote", true)
+        @params("unvote", "DELETE", "/rooms/r1/suggestions/s1/vote", true)
+        sub _(kind as string, method as string, path as string, token as boolean)
+            action = { kind: kind, code: "abcd efgh", contentId: "c1", fileId: 5, value: "vote", suggestionId: "s1", contentType: "movie", title: "Heat" }
+            request = Prairie.WatchParty.actionRequest(action, "r1")
+            m.assertEqual(request.method, method)
+            m.assertEqual(request.path, "/api/v2/watch-together" + path)
+            m.assertEqual(request.token, token)
+        end sub
+
+        @it("fills request bodies")
+        sub _()
+            stage = Prairie.WatchParty.actionRequest({ kind: "stage", contentId: "c1", fileId: 5 }, "r1")
+            m.assertEqual(ParseJson(stage.body).file_id, "5")
+            stage = Prairie.WatchParty.actionRequest({ kind: "stage", contentId: "c1", fileId: 0 }, "r1")
+            m.assertInvalid(ParseJson(stage.body).file_id)
+            join = Prairie.WatchParty.actionRequest({ kind: "join", code: "abcd efgh" }, "")
+            m.assertEqual(ParseJson(join.body).code, "ABCDEFGH")
+            m.assertEqual(Prairie.WatchParty.actionRequest({ kind: "end" }, "r1").body, "")
+            m.assertInvalid(Prairie.WatchParty.actionRequest({ kind: "dance", suggestionId: "s1" }, "r1"))
+        end sub
+
+        @describe("the lobby view")
+        @it("lists what a host can press")
+        sub _()
+            state = { room: m.room(), votesKnown: true, connected: true, suggestions: [m.suggestion()] }
+            view = Prairie.WatchParty.roomView(state, m.caps, "")
+            m.assertEqual(view.code, "ABCD EFGH")
+            m.assertEqual(view.heading, "Up next")
+            m.assertEqual(view.notes.count(), 0)
+            m.assertEqual(m.buttonIds(view), "start,browse,mode,policy,leave,end")
+            m.assertEqual(view.suggestions[0].actions.count(), 2)
+            m.assertEqual(view.suggestions[0].actions[0].action.kind, "stage")
+            m.assertEqual(Prairie.WatchParty.roomView(state, m.caps, "start").buttons[0].label, "Working…")
+        end sub
+
+        @it("lists what a guest can press, and the notes")
+        sub _()
+            m.raw["host_connected"] = false
+            state = { room: m.guest(), votesKnown: true, connected: true, suggestions: [] }
+            view = Prairie.WatchParty.roomView(state, m.caps, "")
+            m.assertEqual(m.buttonIds(view), "ready,browse,leave")
+            m.assertStringContains(view.notes[0], "host is away")
+            state.room.selfReady = true
+            state.connected = false
+            view = Prairie.WatchParty.roomView(state, m.caps, "")
+            m.assertEqual(view.buttons[0].label, "You're ready")
+            m.assertStringContains(view.notes[0], "Reconnecting")
+        end sub
+
+        @it("offers the way back to a playing video")
+        sub _()
+            m.raw["phase"] = "playing"
+            m.raw["guest_control_policy"] = "guest_play_pause"
+            state = { room: m.room(), votesKnown: true, connected: true, suggestions: [] }
+            view = Prairie.WatchParty.roomView(state, m.caps, "")
+            m.assertEqual(view.heading, "Now playing")
+            m.assertEqual(m.buttonIds(view), "return,stop,browse,policy,leave,end")
+            m.assertEqual(view.buttons[3].action.value, "host_only")
+        end sub
+
+        @it("shows votes and what they allow")
+        sub _()
+            m.raw["selection_mode"] = "vote"
+            suggestion = m.suggestion()
+            suggestion.title = "A title that is far too long to fit on one row"
+            state = { room: m.room(), votesKnown: true, connected: true, suggestions: [suggestion] }
+            view = Prairie.WatchParty.roomView(state, m.caps, "")
+            shown = view.suggestions[0]
+            m.assertStringContains(shown.label, "… · 2 votes")
+            m.assertEqual(shown.actions[0].action.kind, "vote")
+            m.assertEqual(shown.actions[1].action.kind, "promote")
+            suggestion.votedByMe = true
+            view = Prairie.WatchParty.roomView(state, m.caps, "")
+            m.assertEqual(view.suggestions[0].actions[0].action.kind, "unvote")
+        end sub
+
+    end class
+end namespace

@@ -1,0 +1,961 @@
+import "pkg:/source/lib/ApiClient.bs"
+import "pkg:/source/lib/ArtworkUrl.bs"
+import "pkg:/source/lib/Catalog.bs"
+import "pkg:/source/lib/PartyClock.bs"
+import "pkg:/source/lib/PartyRoom.bs"
+import "pkg:/source/lib/PartySync.bs"
+import "pkg:/source/lib/Watch.bs"
+import "pkg:/source/lib/WatchParty.bs"
+
+' Watch Party: one room at a time, kept across screens. The rules live in
+' source/lib/WatchParty.bs, PartyRoom.bs and PartySync.bs; this file does the
+' requests, the socket, the timers and the screens.
+
+sub initWatchParty()
+    m.party = invalid
+    m.partyEnded = invalid
+    m.partyRoomId = ""
+    m.partyOffer = invalid
+    m.partyBusy = ""
+    m.partyError = ""
+    m.partyNotice = ""
+    m.partySocket = invalid
+    m.partyOpenBy = 0.0#
+    m.partyRetryAt = 0.0#
+    m.partyReconciling = false
+    m.partySuggestTries = 0
+    m.partyDismissed = -1
+    m.partyFailed = -1
+    m.partyOpening = -1
+    m.partyTitle = invalid
+    forgetPartyServer()
+    m.partyTimer = m.top.findNode("partyTimer")
+    m.partyTimer.observeField("fire", "onPartyTick")
+    m.partyCommandTimer = m.top.findNode("partyCommandTimer")
+    m.partyCommandTimer.observeField("fire", "onPartyTick")
+end sub
+
+' ---- What this server and profile can do ----
+
+sub forgetPartyServer()
+    m.partyCaps = invalid
+    m.partyRoomCaps = invalid
+    m.partyPlayCaps = invalid
+    m.partyProbing = false
+    m.partyProbeFailed = false
+    if m.sideTasks <> invalid
+        stopSideRequest("party:caps")
+        stopSideRequest("party:playcaps")
+    end if
+end sub
+
+sub probeParty()
+    if m.session = invalid or m.partyCaps <> invalid or m.partyProbing
+        return
+    end if
+    version = CreateObject("roDeviceInfo").GetOSVersion()
+    if not Prairie.WatchParty.osSupported(Val(version.major.toStr(), 10))
+        m.partyCaps = Prairie.WatchParty.noCapabilities(Prairie.WatchParty.oldRokuText())
+        return
+    end if
+    m.partyProbing = true
+    m.partyProbeFailed = false
+    m.partyRoomCaps = invalid
+    m.partyPlayCaps = invalid
+    startSideRequest("party:caps", sideGet(Prairie.WatchParty.BASE + "/capabilities"), false)
+    startSideRequest("party:playcaps", sideGet("/api/v2/playback/capabilities"), false)
+end sub
+
+sub onPartyProbe(kind as string, response as object)
+    if not m.partyProbing
+        return
+    end if
+    if response.ok = true and type(response.data) = "roAssociativeArray"
+        if kind = "caps"
+            m.partyRoomCaps = response.data
+        else
+            m.partyPlayCaps = response.data
+        end if
+        if m.partyRoomCaps = invalid or m.partyPlayCaps = invalid
+            return
+        end if
+        m.partyCaps = Prairie.WatchParty.parseCapabilities(m.partyRoomCaps, m.partyPlayCaps)
+    else if responseStatus(response) = 404
+        m.partyCaps = Prairie.WatchParty.noCapabilities(Prairie.WatchParty.unsupportedText())
+    else
+        m.partyProbeFailed = true
+    end if
+    stopSideRequest("party:caps")
+    stopSideRequest("party:playcaps")
+    m.partyProbing = false
+    if m.route = "detail" and m.screen <> invalid and m.detailExtras <> invalid
+        pushDetailOptions()
+    end if
+    paintParty()
+end sub
+
+' ---- Requests ----
+
+function partyRequest(path as string, method as string, body as string, withToken as boolean) as object
+    text = invalid
+    if body <> ""
+        text = body
+    end if
+    request = Prairie.Api.buildRequest(Prairie.Api.sessionOptions(m.session), path, method, text)
+    if withToken and m.party <> invalid and m.party.token <> ""
+        request.headers["X-Room-Token"] = m.party.token
+    end if
+    return request
+end function
+
+' One action at a time; false when it was not sent.
+function sendPartyAction(action as object) as boolean
+    if m.session = invalid or m.partyBusy <> ""
+        return false
+    end if
+    roomId = ""
+    if m.party <> invalid
+        roomId = m.party.roomId
+    end if
+    if action.kind = "create"
+        ' A repeated try asks for the same room, so none is left behind.
+        if m.partyRoomId = ""
+            m.partyRoomId = LCase(CreateObject("roDeviceInfo").GetRandomUUID())
+        end if
+        roomId = m.partyRoomId
+    end if
+    spec = Prairie.WatchParty.actionRequest(action, roomId)
+    if spec = invalid
+        return false
+    end if
+    m.partyBusy = action.kind
+    m.partyAction = action
+    m.partyActionSnapshots = partySnapshots()
+    m.partyError = ""
+    m.partyNotice = ""
+    startSideRequest("party:action", partyRequest(spec.path, spec.method, spec.body, spec.token), false)
+    paintParty()
+    return true
+end function
+
+function partySnapshots() as integer
+    if m.party = invalid
+        return 0
+    end if
+    return m.party.snapshots
+end function
+
+sub applyPartyResponse(kind as string, response as object)
+    if m.session = invalid
+        return
+    end if
+    if kind = "caps" or kind = "playcaps"
+        onPartyProbe(kind, response)
+    else if kind = "action"
+        onPartyActionDone(response)
+    else if m.party = invalid
+        return
+    else if kind = "reconcile"
+        onPartyReconciled(response)
+    else if kind = "suggestions"
+        onPartySuggestions(response)
+    else if kind = "ticket"
+        onPartyTicket(response)
+    else if kind = "watch"
+        onPartyWatch(response)
+    else if kind = "title"
+        onPartyTitle(response)
+    end if
+end sub
+
+sub onPartyActionDone(response as object)
+    action = m.partyAction
+    kind = action.kind
+    m.partyBusy = ""
+    status = responseStatus(response)
+    if response.ok <> true
+        if kind = "end" and (status = 404 or status = 409)
+            closeParty()
+            paintParty()
+            return
+        end if
+        code = ""
+        if responseCode(response) <> invalid
+            code = responseCode(response).toStr()
+        end if
+        if kind = "create" and code = "room_ended"
+            m.partyRoomId = ""
+        end if
+        m.partyError = Prairie.WatchParty.errorText(status, code)
+        showPartyNoticeOnDetail(m.partyError)
+        if m.party <> invalid and (status = 403 or status = 404 or status = 409)
+            reconcileParty()
+        end if
+        paintParty()
+        return
+    end if
+    if kind = "create" or kind = "join"
+        if kind = "create"
+            m.partyRoomId = ""
+        end if
+        enterParty(response.data)
+        offer = m.partyOffer
+        m.partyOffer = invalid
+        if kind = "create" and offer <> invalid and m.party <> invalid
+            sendPartyAction({ kind: "stage", contentId: offer.contentId, fileId: offer.fileId })
+        end if
+        return
+    end if
+    if kind = "end"
+        closeParty()
+        paintParty()
+        return
+    end if
+    if m.party = invalid
+        return
+    end if
+    if kind = "suggest" or kind = "remove" or kind = "vote" or kind = "unvote"
+        m.party.suggestionsVersion++
+        refreshPartySuggestions()
+    else
+        reply = response.data
+        if type(reply) = "roAssociativeArray" and reply.room = invalid and reply.room_id <> invalid
+            reply = { room: reply }
+        end if
+        applyPartyRoom(reply, m.partyActionSnapshots)
+    end if
+    if kind = "stage"
+        showPartyNoticeOnDetail("Added to the party")
+    else if kind = "suggest"
+        showPartyNoticeOnDetail("Suggested to the party")
+    end if
+    paintParty()
+end sub
+
+' A room from a reply; ends the party when the room is over.
+sub applyPartyRoom(reply as dynamic, snapshotsBefore as integer)
+    if m.party = invalid
+        return
+    end if
+    outcome = Prairie.PartyRoom.acceptAccess(m.party, reply, snapshotsBefore, Prairie.PartyClock.nowMs())
+    if outcome = "ended"
+        endParty("ended")
+        return
+    end if
+    onPartyRoomChanged()
+end sub
+
+sub enterParty(reply as dynamic)
+    closeParty(true)
+    m.partyEnded = invalid
+    m.party = Prairie.PartyRoom.newState()
+    outcome = Prairie.PartyRoom.acceptAccess(m.party, reply, 0, Prairie.PartyClock.nowMs())
+    if outcome <> "ok"
+        m.party = invalid
+        m.partyError = "Couldn't join that party."
+        if outcome = "ended"
+            m.partyError = "This party has ended."
+        end if
+        paintParty()
+        return
+    end if
+    m.partyTimer.control = "start"
+    requestPartyTicket()
+    refreshPartySuggestions()
+    onPartyRoomChanged()
+end sub
+
+sub reconcileParty()
+    if m.party = invalid or m.partyReconciling or m.session = invalid
+        return
+    end if
+    m.partyReconciling = true
+    m.partyReconcileSnapshots = m.party.snapshots
+    path = Prairie.WatchParty.roomPath(m.party.roomId)
+    startSideRequest("party:reconcile", partyRequest(path, "GET", "", true), false)
+end sub
+
+sub onPartyReconciled(response as object)
+    m.partyReconciling = false
+    if response.ok = true
+        applyPartyRoom(response.data, m.partyReconcileSnapshots)
+        return
+    end if
+    status = responseStatus(response)
+    if status = 404
+        endParty("notFound")
+    else if status = 409
+        endParty("ended")
+    else if status = 403
+        endParty("unauthorized")
+    end if
+end sub
+
+sub refreshPartySuggestions()
+    m.partySuggestTries = 0
+    requestPartySuggestions()
+end sub
+
+sub requestPartySuggestions()
+    if m.party = invalid
+        return
+    end if
+    m.partySuggestVersion = m.party.suggestionsVersion
+    path = Prairie.WatchParty.roomPath(m.party.roomId, "/suggestions?limit=50")
+    startSideRequest("party:suggestions", partyRequest(path, "GET", "", true), false)
+end sub
+
+sub onPartySuggestions(response as object)
+    if response.ok <> true or type(response.data) <> "roAssociativeArray"
+        return
+    end if
+    ' The list changed while this one was read: read it again, twice at most.
+    if m.partySuggestVersion <> m.party.suggestionsVersion and m.partySuggestTries < 2
+        m.partySuggestTries++
+        requestPartySuggestions()
+        return
+    end if
+    Prairie.PartyRoom.setSuggestions(m.party, Prairie.WatchParty.listOf(response.data, "items"))
+    paintParty()
+end sub
+
+' ---- The socket ----
+
+sub requestPartyTicket()
+    m.partyRetryAt = 0.0#
+    if m.party = invalid
+        return
+    end if
+    path = Prairie.WatchParty.roomPath(m.party.roomId, "/ws-ticket")
+    startSideRequest("party:ticket", partyRequest(path, "POST", "{}", true), false)
+end sub
+
+sub onPartyTicket(response as object)
+    if response.ok = true
+        ticket = Prairie.WatchParty.textOf(response.data, "ticket")
+        protocol = Prairie.WatchParty.textOf(response.data, "protocol")
+        life = Prairie.WatchParty.numberOf(response.data, "expires_in", 0)
+        if ticket <> "" and protocol = Prairie.WatchParty.ROOM_PROTOCOL and life > 0
+            openPartySocket(ticket)
+        else
+            reconcileParty()
+            partyConnectionLost()
+        end if
+        return
+    end if
+    outcome = Prairie.PartyRoom.ticketRefused(m.party, responseStatus(response))
+    if outcome = "refresh"
+        reconcileParty()
+        partyConnectionLost()
+    else if outcome = "retry"
+        partyConnectionLost()
+    else
+        endParty(outcome)
+    end if
+end sub
+
+sub openPartySocket(ticket as string)
+    dropPartySocket()
+    task = CreateObject("roSGNode", "WatchPartySocketTask")
+    task.connectRequest = {
+        url: Prairie.WatchParty.socketUrl(m.session.serverUrl, m.party.roomId),
+        protocols: Prairie.WatchParty.socketProtocols(ticket)
+    }
+    task.observeField("event", "onPartySocketEvent")
+    m.partySocket = task
+    m.partyOpenBy = Prairie.PartyClock.nowMs() + 15000
+    task.control = "RUN"
+end sub
+
+sub dropPartySocket()
+    if m.partySocket <> invalid
+        m.partySocket.unobserveField("event")
+        m.partySocket.closeRequested = true
+        m.partySocket = invalid
+    end if
+    m.partyOpenBy = 0.0#
+end sub
+
+' The connection ended or never opened: wait and try again, or give up.
+sub partyConnectionLost()
+    dropPartySocket()
+    if m.party = invalid
+        return
+    end if
+    delay = Prairie.PartyRoom.socketClosed(m.party, Prairie.PartyClock.nowMs(), Rnd(0))
+    if delay < 0
+        endParty("connectionLost")
+        return
+    end if
+    m.partyRetryAt = Prairie.PartyClock.nowMs() + delay
+    paintParty()
+end sub
+
+sub onPartySocketEvent(event as object)
+    if m.party = invalid or m.partySocket = invalid or not m.partySocket.isSameNode(event.getRoSGNode())
+        return
+    end if
+    data = event.getData()
+    if data.kind = "open"
+        m.partyOpenBy = 0.0#
+        Prairie.PartyRoom.socketOpened(m.party, Prairie.PartyClock.nowMs())
+        refreshPartySuggestions()
+        paintParty()
+        advanceParty()
+    else if data.kind = "text"
+        onPartyFrame(ParseJson(data.text), data.receivedAt)
+    else if data.kind = "closed"
+        partyConnectionLost()
+    end if
+end sub
+
+sub onPartyFrame(frame as dynamic, receivedAt as double)
+    kind = Prairie.WatchParty.textOf(frame, "type")
+    if kind = ""
+        reconcileParty()
+    else if kind = "snapshot"
+        outcome = Prairie.PartyRoom.snapshot(m.party, frame.room)
+        if outcome = "ended"
+            endParty("ended")
+        else if outcome = "broken"
+            reconcileParty()
+        else if outcome = "ok"
+            onPartyRoomChanged()
+        end if
+    else if kind = "transport_command"
+        command = Prairie.WatchParty.parseCommand(frame.command)
+        if command = invalid
+            reconcileParty()
+            return
+        end if
+        runPartyEffects(Prairie.PartySync.accept(m.party.sync, partyContext(), command))
+        armPartyCommand()
+    else if kind = "suggestions_update"
+        if Prairie.PartyRoom.broadcastSuggestions(m.party, Prairie.WatchParty.listOf(frame, "suggestions"))
+            refreshPartySuggestions()
+        end if
+        paintParty()
+    else if kind = "room_closed"
+        endParty(Prairie.PartyRoom.closeReason(Prairie.WatchParty.textOf(frame, "reason")))
+    else if kind = "connection_replaced"
+        endParty("connectionReplaced")
+    else if kind = "pong"
+        Prairie.PartyRoom.pong(m.party, frame, receivedAt)
+    else if kind = "room_activity"
+        showPartyNotice(Prairie.PartyRoom.activityNotice(m.party, frame))
+    else if kind = "error"
+        showPartyNotice(Prairie.WatchParty.textOf(frame, "message"))
+    end if
+end sub
+
+sub sendPartyFrame(frame as object)
+    if m.party <> invalid and m.party.connected and m.partySocket <> invalid
+        m.partySocket.outgoing = FormatJson(frame)
+    end if
+end sub
+
+' ---- Time ----
+
+sub onPartyTick()
+    if m.party = invalid
+        return
+    end if
+    now = Prairie.PartyClock.nowMs()
+    if m.partyOpenBy > 0 and now >= m.partyOpenBy
+        partyConnectionLost()
+    else if m.partyRetryAt > 0 and now >= m.partyRetryAt
+        requestPartyTicket()
+    end if
+    if m.party = invalid
+        return
+    end if
+    if m.party.connected and Prairie.PartyRoom.takePing(m.party, now)
+        sendPartyFrame({ type: "ping", client_sent_at: Prairie.PartyClock.formatIso(now) })
+    end if
+    if m.party.renewAt > 0 and now >= m.party.renewAt
+        m.party.renewAt = now + Prairie.PartyRoom.RENEW_RETRY_MS
+        reconcileParty()
+    end if
+    advanceParty()
+end sub
+
+function partyContext() as object
+    return Prairie.PartyRoom.syncContext(m.party, readPartySample(), Prairie.PartyClock.nowMs())
+end function
+
+sub advanceParty()
+    if m.party = invalid
+        return
+    end if
+    runPartyEffects(Prairie.PartySync.advance(m.party.sync, partyContext()))
+    armPartyCommand()
+    paintPartyPlayer()
+end sub
+
+' The 0.25 s timer is too coarse for a command everyone runs at one moment.
+sub armPartyCommand()
+    m.partyCommandTimer.control = "stop"
+    due = Prairie.PartySync.dueIn(m.party.sync, partyContext())
+    if due = invalid or due > 300
+        return
+    end if
+    m.partyCommandTimer.duration = 0.001
+    if due > 1
+        m.partyCommandTimer.duration = due / 1000
+    end if
+    m.partyCommandTimer.control = "start"
+end sub
+
+sub runPartyEffects(effects as object)
+    for each effect in effects
+        if effect.kind = "send"
+            sendPartyFrame(effect.frame)
+        else if effect.kind = "notice"
+            showPartyNotice(effect.text)
+        else if partyPlayerOpen()
+            if effect.kind = "seek"
+                m.screen.callFunc("partySeek", effect.seconds)
+            else if effect.kind = "setPlaying"
+                m.screen.callFunc("partySetPlaying", effect.value)
+            end if
+        end if
+    end for
+end sub
+
+' ---- The player ----
+
+function partyPlayerOpen() as boolean
+    if m.route <> "player" or m.screen = invalid or m.exitingPlayer
+        return false
+    end if
+    return m.playLaunch <> invalid and m.playLaunch.party <> invalid
+end function
+
+function readPartySample() as dynamic
+    if not partyPlayerOpen() or m.playbackSession = invalid
+        return invalid
+    end if
+    sample = m.screen.callFunc("partySample")
+    if sample = invalid
+        return invalid
+    end if
+    sample.sessionId = Prairie.WatchParty.textOf(m.playbackSession, "session_id")
+    sample.selectionRevision = m.playLaunch.party.selectionRevision
+    return sample
+end function
+
+sub preparePartyPlayer(screen as object, launch as object)
+    if launch.party = invalid
+        return
+    end if
+    screen.partyMode = true
+    screen.observeField("partyRequest", "onPlayerPartyRequest")
+end sub
+
+sub onPlayerPartyRequest()
+    if m.party = invalid or not partyPlayerOpen()
+        return
+    end if
+    request = m.screen.partyRequest
+    if request.kind = "playing"
+        effects = Prairie.PartySync.requestPlaying(partyContext(), request.value)
+    else
+        effects = Prairie.PartySync.requestSeek(m.party.sync, partyContext(), request.seconds, request.intent)
+    end if
+    runPartyEffects(effects)
+    paintPartyPlayer()
+end sub
+
+sub paintPartyPlayer()
+    if m.party = invalid or not partyPlayerOpen() or m.party.room = invalid
+        return
+    end if
+    room = m.party.room
+    m.screen.partyMayPlayPause = room.mayPlayPause
+    m.screen.partyMaySeek = room.maySeek
+    target = -1.0
+    if m.party.sync.seekTarget <> invalid
+        target = m.party.sync.seekTarget
+    end if
+    m.screen.partySeekTarget = target
+    status = ""
+    if not m.party.connected
+        status = "Reconnecting to the party…"
+    else if room.playbackState = "waiting"
+        status = Prairie.WatchParty.waitingText(room)
+    end if
+    m.screen.partyStatus = status
+end sub
+
+sub stopPartyPlayer()
+    m.exitingPlayer = true
+    m.screen.callFunc("stopPlayback")
+    if m.liveSessionId.len() > 0
+        releaseLiveSessionAsync()
+    else
+        reportPlayerProgress(true)
+        stopPlaybackSessionAsync()
+    end if
+    m.playbackSession = invalid
+end sub
+
+' Back in the party's player: to the lobby, without being pulled in again.
+sub leavePartyPlayer()
+    m.partyDismissed = m.playLaunch.party.selectionRevision
+    showWatchParty()
+end sub
+
+' Puts this TV where the room is: its video, or the lobby.
+sub onPartyRoomChanged()
+    if m.party = invalid or m.party.room = invalid
+        return
+    end if
+    room = m.party.room
+    if Prairie.WatchParty.confirmedLobby(room)
+        m.partyDismissed = -1
+        m.partyFailed = -1
+        m.partyOpening = -1
+        stopSideRequest("party:watch")
+        if partyPlayerOpen()
+            stopPartyPlayer()
+            showWatchParty()
+            return
+        end if
+    else if room.phase = "playing"
+        openPartyVideo()
+    end if
+    loadPartyTitle()
+    paintParty()
+    paintPartyPlayer()
+end sub
+
+sub openPartyVideo()
+    room = m.party.room
+    revision = room.selectionRevision
+    if room.contentId = "" or revision = m.partyDismissed or revision = m.partyFailed or revision = m.partyOpening
+        return
+    end if
+    if partyPlayerOpen() and m.playLaunch.party.selectionRevision = revision
+        return
+    end if
+    m.partyOpening = revision
+    startSideRequest("party:watch", sideGet(Prairie.Watch.watchPath(room.contentId)), false)
+end sub
+
+sub onPartyWatch(response as object)
+    revision = m.partyOpening
+    m.partyOpening = -1
+    room = m.party.room
+    if room.phase <> "playing" or room.selectionRevision <> revision
+        onPartyRoomChanged()
+        return
+    end if
+    watch = response.data
+    fileId = invalid
+    if response.ok = true and type(watch) = "roAssociativeArray"
+        if watch.versions = invalid
+            watch.versions = []
+        end if
+        fileId = Prairie.Watch.selectPlaybackFileId(watch)
+        if room.fileId > 0
+            fileId = room.fileId
+        end if
+    end if
+    if fileId = invalid
+        m.partyFailed = revision
+        m.partyError = "Couldn't open the party's video. Try again from the Watch Party screen."
+        showPartyNoticeOnDetail(m.partyError)
+        paintParty()
+        return
+    end if
+    if m.route = "player" and m.screen <> invalid
+        stopPartyPlayer()
+    end if
+    m.playerCarry = invalid
+    title = Prairie.WatchParty.textOf(watch, "title")
+    if title = ""
+        title = "Watch Party"
+    end if
+    showPlayer({
+        contentId: room.contentId,
+        fileId: fileId,
+        title: title,
+        startPosition: room.anchorPosition,
+        watch: watch,
+        party: { roomId: room.roomId, selectionRevision: revision }
+    })
+    paintPartyPlayer()
+end sub
+
+' ---- Leaving ----
+
+' Forgets the room on this TV only; the room itself goes on.
+sub closeParty(keepOffer = false as boolean)
+    for each kind in ["action", "reconcile", "suggestions", "ticket", "watch", "title"]
+        stopSideRequest("party:" + kind)
+    end for
+    dropPartySocket()
+    m.partyTimer.control = "stop"
+    m.partyCommandTimer.control = "stop"
+    m.party = invalid
+    m.partyBusy = ""
+    m.partyError = ""
+    m.partyNotice = ""
+    m.partyRetryAt = 0.0#
+    m.partyReconciling = false
+    m.partyDismissed = -1
+    m.partyFailed = -1
+    m.partyOpening = -1
+    m.partyTitle = invalid
+    if not keepOffer
+        m.partyOffer = invalid
+    end if
+end sub
+
+' For a change of profile or server.
+sub leavePartyForSession()
+    closeParty()
+    m.partyEnded = invalid
+    m.partyRoomId = ""
+end sub
+
+sub endParty(reason as string)
+    if m.party = invalid
+        return
+    end if
+    wasHost = false
+    code = ""
+    if m.party.room <> invalid
+        wasHost = m.party.room.role = "host"
+        code = m.party.room.code
+    end if
+    text = Prairie.WatchParty.endText(reason, wasHost)
+    if not Prairie.WatchParty.canRejoin(reason, code)
+        code = ""
+    end if
+    inPlayer = partyPlayerOpen()
+    if inPlayer
+        stopPartyPlayer()
+    end if
+    closeParty()
+    m.partyEnded = { text: text, code: code }
+    if inPlayer
+        showWatchParty()
+    else
+        showPartyNoticeOnDetail(text)
+        paintParty()
+    end if
+end sub
+
+' ---- Notices ----
+
+sub showPartyNotice(text as string)
+    if text = ""
+        return
+    end if
+    if partyPlayerOpen()
+        m.screen.partyNotice = text
+    else
+        m.partyNotice = text
+        paintParty()
+    end if
+end sub
+
+sub showPartyNoticeOnDetail(text as string)
+    if m.route = "detail" and m.screen <> invalid
+        m.screen.noticeText = text
+        pushDetailOptions()
+    end if
+end sub
+
+' ---- The detail page ----
+
+function partyDetailLabel() as string
+    if partyDetailTarget() = invalid
+        return ""
+    end if
+    room = invalid
+    if m.party <> invalid
+        room = m.party.room
+    end if
+    return Prairie.WatchParty.detailLabel(m.partyCaps, room)
+end function
+
+' What the page's Watch Party button is about: the film or episode, or a
+' series' next episode.
+function partyDetailTarget() as dynamic
+    if m.detailItem = invalid or m.detailExtras = invalid
+        return invalid
+    end if
+    title = Prairie.WatchParty.textOf(m.detailItem, "title")
+    if m.detailExtras.isSeries
+        if m.detailExtras.watchTarget = ""
+            return invalid
+        end if
+        name = Prairie.WatchParty.textOf(m.detailExtras.watch, "title")
+        if name = ""
+            name = title
+        end if
+        return { contentId: m.detailExtras.watchTarget, contentType: "episode", title: name, fileId: 0 }
+    end if
+    kind = Prairie.WatchParty.textOf(m.detailItem, "type")
+    if kind <> "movie" and kind <> "episode"
+        return invalid
+    end if
+    fileId = 0
+    if m.detailExtras.fileId <> invalid
+        fileId = Val(m.detailExtras.fileId.toStr(), 10)
+    end if
+    return { contentId: m.detailContentId, contentType: kind, title: title, fileId: fileId }
+end function
+
+sub useDetailInParty()
+    target = partyDetailTarget()
+    if target = invalid or m.partyCaps = invalid or m.partyBusy <> ""
+        return
+    end if
+    if m.party = invalid
+        m.partyOffer = target
+        m.partyEnded = invalid
+        sendPartyAction({ kind: "create" })
+        showWatchParty()
+        return
+    end if
+    can = Prairie.WatchParty.rules(m.party.room, m.partyCaps, m.party.votesKnown, false)
+    if can.canStage
+        sendPartyAction({ kind: "stage", contentId: target.contentId, fileId: target.fileId })
+    else if can.canSuggest
+        sendPartyAction({
+            kind: "suggest",
+            suggestionId: LCase(CreateObject("roDeviceInfo").GetRandomUUID()),
+            contentId: target.contentId,
+            contentType: target.contentType,
+            title: target.title
+        })
+    end if
+end sub
+
+' ---- The lobby ----
+
+sub showWatchParty()
+    clearScreen()
+    m.route = "watchParty"
+    screen = CreateObject("roSGNode", "WatchPartyScreen")
+    screen.observeField("partyAction", "onWatchPartyAction")
+    screen.observeField("backRequested", "onWatchPartyBack")
+    m.screenHost.appendChild(screen)
+    m.screen = screen
+    probeParty()
+    loadPartyTitle()
+    paintParty()
+    screen.callFunc("focusDefault")
+end sub
+
+sub onWatchPartyBack()
+    showHome()
+end sub
+
+sub onWatchPartyAction()
+    if m.route <> "watchParty" or m.screen = invalid
+        return
+    end if
+    action = m.screen.partyAction
+    kind = action.kind
+    if kind = "retry"
+        probeParty()
+        paintParty()
+    else if kind = "browse" or kind = "home"
+        showHome()
+    else if kind = "dismiss"
+        m.partyEnded = invalid
+        paintParty()
+    else if kind = "rejoin"
+        if m.partyEnded <> invalid
+            sendPartyAction({ kind: "join", code: m.partyEnded.code })
+        end if
+    else if kind = "return"
+        m.partyDismissed = -1
+        m.partyFailed = -1
+        m.partyError = ""
+        if m.party <> invalid
+            openPartyVideo()
+            paintParty()
+        end if
+    else if kind = "ready"
+        sendPartyFrame({ type: "lobby_ready", ready: action.value })
+    else if kind = "leave"
+        closeParty()
+        paintParty()
+    else
+        sendPartyAction(action)
+    end if
+end sub
+
+sub loadPartyTitle()
+    if m.party = invalid or m.party.room = invalid or m.route <> "watchParty"
+        return
+    end if
+    contentId = m.party.room.contentId
+    if contentId = ""
+        m.partyTitle = invalid
+        return
+    end if
+    if m.partyTitle <> invalid and m.partyTitle.contentId = contentId
+        return
+    end if
+    m.partyTitle = { contentId: contentId, name: "Loading…", subtitle: "", poster: "" }
+    startSideRequest("party:title", sideGet(Prairie.Catalog.itemDetailPath(contentId)), false)
+end sub
+
+sub onPartyTitle(response as object)
+    if m.partyTitle = invalid
+        return
+    end if
+    item = response.data
+    if response.ok <> true or type(item) <> "roAssociativeArray"
+        m.partyTitle.name = "A title this profile cannot open"
+        paintParty()
+        return
+    end if
+    m.partyTitle.name = Prairie.WatchParty.textOf(item, "title")
+    m.partyTitle.subtitle = Prairie.WatchParty.titleSubtitle(item)
+    for each key in ["series_poster_url", "season_poster_url", "poster_url"]
+        url = Prairie.WatchParty.textOf(item, key)
+        if url <> ""
+            m.partyTitle.poster = Prairie.Artwork.preferred(url, 200)
+            exit for
+        end if
+    end for
+    paintParty()
+end sub
+
+sub paintParty()
+    if m.route <> "watchParty" or m.screen = invalid
+        return
+    end if
+    view = { mode: "checking", text: "", busy: m.partyBusy, errorText: m.partyError, noticeText: m.partyNotice }
+    if m.party <> invalid and m.party.room <> invalid
+        caps = m.partyCaps
+        if caps = invalid
+            caps = Prairie.WatchParty.noCapabilities("")
+        end if
+        view.append(Prairie.WatchParty.roomView(m.party, caps, m.partyBusy))
+        view.mode = "room"
+        view.title = m.partyTitle
+        view.inviteUrl = Prairie.WatchParty.inviteUrl(m.session.serverUrl, m.party.room.invitePath)
+    else if m.partyEnded <> invalid
+        view.mode = "ended"
+        view.text = m.partyEnded.text
+        view.canRejoin = m.partyEnded.code <> ""
+    else if m.partyCaps <> invalid and m.partyCaps.usable
+        view.mode = "hub"
+        view.canHost = m.partyCaps.stagedSelection
+    else if m.partyCaps <> invalid
+        view.mode = "unavailable"
+        view.text = m.partyCaps.reason
+    else if m.partyProbeFailed
+        view.mode = "error"
+        view.text = "Couldn't check whether Watch Party is available on this server."
+    end if
+    m.screen.view = view
+end sub

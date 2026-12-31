@@ -1,0 +1,823 @@
+import "pkg:/source/lib/PartyClock.bs"
+
+namespace Prairie.PartySync
+
+    ' Keeps the player in step with a Watch Party, as on Tizen/webOS
+    ' (watch_party/room_playback_binding.dart). The room decides: the viewer's
+    ' presses become requests, and only the room's commands move the player.
+    '
+    ' This is a plain state machine. The caller passes what it knows as `ctx`:
+    '   now           this device's clock (epoch ms)
+    '   serverNow     the server's clock (epoch ms), or invalid while unknown
+    '   connected     whether the socket is open
+    '   connection    counts socket connections
+    '   echoedSession the playback session the room last said is attached
+    '   room          the room (Prairie.WatchParty.parseRoom), or invalid
+    '   sample        what the player is doing, or invalid without a player
+    ' and carries out the returned effects in order:
+    '   { kind: "send", frame }, { kind: "seek", seconds },
+    '   { kind: "setPlaying", value }, { kind: "notice", text }
+    '
+    ' A sample is { sessionId, selectionRevision, position, sampledAt,
+    ' duration, playWhenReady, isPlaying, status ("idle"|"buffering"|"ready"|
+    ' "ended"), seekPending, reachStart, reachEnd } in seconds; the reach is
+    ' the part of the title a plain seek can go to (reachEnd < 0: no limit).
+
+    ' Within this many seconds the player counts as in step.
+    const DEADBAND = 0.4
+
+    function newState() as object
+        state = {
+            revision: invalid,
+            seenKey: "",
+            budget: newBudget(),
+            lead: newLead()
+        }
+        resetEpoch(state, invalid)
+        return state
+    end function
+
+    ' Forgets everything that belongs to one title. A held command that is
+    ' already for the new title stays.
+    sub resetEpoch(state as object, keepRevision as dynamic)
+        held = state.pending
+        state.attachedKey = ""
+        state.attachSentAt = invalid
+        state.pending = invalid
+        if held <> invalid and keepRevision <> invalid
+            if held.command.selectionRevision = keepRevision
+                state.pending = held
+            end if
+        end if
+        state.reference = invalid
+        state.appliedAt = 0#
+        state.readiness = invalid
+        state.catchUpSentAt = invalid
+        state.deferredReload = false
+        abandonReload(state.budget)
+        resetLead(state.lead)
+        state.measureLead = false
+        state.hold = invalid
+        state.reportedCommandId = ""
+        state.lastReportAt = invalid
+        state.stalledSince = invalid
+        state.stallSent = false
+        state.lastBusyAt = 0#
+        state.lastLoopSeekAt = 0#
+        state.seekTarget = invalid
+        state.seekTargetAt = 0#
+        state.answeredTarget = invalid
+        if state.pending = invalid
+            state.clockNoticeSent = false
+        end if
+    end sub
+
+    ' ---- What the viewer asks for ----
+
+    ' The viewer pressed play or pause: ask the room.
+    function requestPlaying(ctx as object, playing as boolean) as object
+        refusal = refuse(ctx, false)
+        if refusal <> invalid
+            return refusal
+        end if
+        if playing and ctx.sample.status = "ended"
+            return []
+        end if
+        action = "pause"
+        if playing
+            action = "play"
+        end if
+        return [send({
+            type: "transport_request",
+            action: action,
+            position_seconds: localPosition(ctx),
+            is_paused: not playing
+        })]
+    end function
+
+    ' The viewer moved to another point (intent: "", "skip_intro" or
+    ' "skip_recap"): ask the room.
+    function requestSeek(state as object, ctx as object, seconds as double, intent as string) as object
+        refusal = refuse(ctx, true)
+        if refusal <> invalid
+            return refusal
+        end if
+        if seconds < 0
+            return []
+        end if
+        frame = {
+            type: "transport_request",
+            action: "seek",
+            position_seconds: seconds,
+            is_paused: ctx.room.isPaused
+        }
+        if intent <> ""
+            frame.intent = intent
+        end if
+        state.seekTarget = seconds
+        state.seekTargetAt = ctx.now
+        state.answeredTarget = invalid
+        return [send(frame)]
+    end function
+
+    ' The effects that answer a press the room would not take, or invalid when
+    ' it may go out.
+    function refuse(ctx as object, isSeek as boolean) as object
+        if not playingRoom(ctx) or ctx.sample = invalid
+            return []
+        end if
+        allowed = ctx.room.mayPlayPause
+        if isSeek
+            allowed = ctx.room.maySeek
+        end if
+        if not allowed
+            return [notice("Only the host can do that")]
+        end if
+        if not ctx.connected
+            return [notice("Reconnecting to the party…")]
+        end if
+        return invalid
+    end function
+
+    ' ---- What the room says ----
+
+    ' Takes a command from the room; the next advance() carries it out.
+    function accept(state as object, ctx as object, command as object) as object
+        key = ctx.connection.ToStr() + "|" + command.commandId
+        if command.commandId = "" or key = state.seenKey
+            return []
+        end if
+        state.seenKey = key
+        state.deferredReload = false
+        abandonReload(state.budget)
+        state.readiness = invalid
+        state.pending = {
+            command: command,
+            connection: ctx.connection,
+            acceptedAt: ctx.now,
+            deferredSince: invalid
+        }
+        state.clockNoticeSent = false
+        if command.action = "seek" and state.seekTarget <> invalid
+            if Abs(state.seekTarget - command.position) <= 1
+                state.answeredTarget = state.seekTarget
+            end if
+        end if
+        if ctx.serverNow = invalid and ctx.sample <> invalid
+            return [setPlaying(false)]
+        end if
+        return []
+    end function
+
+    ' Milliseconds until the held command is due, or invalid without one. The
+    ' caller uses it to wake up on time.
+    function dueIn(state as object, ctx as object) as dynamic
+        if state.pending = invalid or ctx.serverNow = invalid
+            return invalid
+        end if
+        dueMs = state.pending.command.executeAt - ctx.serverNow
+        if dueMs < 0
+            return 0#
+        end if
+        if dueMs > 5000
+            return 5000#
+        end if
+        return dueMs
+    end function
+
+    ' Runs a few times a second while the party's player is open.
+    function advance(state as object, ctx as object) as object
+        if not playingRoom(ctx)
+            if state.revision <> invalid
+                resetEpoch(state, invalid)
+                state.revision = invalid
+            end if
+            return []
+        end if
+        if state.revision = invalid or state.revision <> ctx.room.selectionRevision
+            resetEpoch(state, ctx.room.selectionRevision)
+            resetReloads(state.budget)
+            state.revision = ctx.room.selectionRevision
+        end if
+
+        if state.pending <> invalid
+            executed = runPending(state, ctx)
+            ' The player has to be read again before anything else is decided.
+            if executed.Count() > 0
+                return executed
+            end if
+        end if
+
+        if state.seekTarget <> invalid and (not ctx.connected or ctx.now - state.seekTargetAt >= 5000)
+            state.seekTarget = invalid
+        end if
+        sample = ctx.sample
+        if sample = invalid
+            return []
+        end if
+        if sample.sessionId = "" or sample.selectionRevision <> ctx.room.selectionRevision or not ctx.connected
+            return []
+        end if
+
+        effects = []
+        if not attach(state, ctx, effects)
+            return effects
+        end if
+
+        paused = sample.status = "ended" or not sample.playWhenReady
+        playable = not sample.seekPending and (sample.status = "ended" or sample.status = "ready")
+        stalled = sample.status = "buffering" and sample.playWhenReady and not sample.seekPending
+        if sample.seekPending or stalled
+            state.lastBusyAt = ctx.now
+        end if
+
+        answerReadiness(state, ctx, playable, paused, effects)
+        if ctx.room.upNext
+            return effects
+        end if
+        catchingUp = catchUp(state, ctx, playable, paused, effects)
+        reportStall(state, ctx, stalled, paused, effects)
+
+        if not sample.seekPending and sample.isPlaying and reloadLanded(state.budget, localPosition(ctx))
+            landReload(state.budget, ctx.now)
+        else
+            expireReload(state.budget, ctx.now)
+        end if
+        retryReload(state, ctx, effects)
+        correctDrift(state, ctx, stalled, effects)
+        blocked = stalled or sample.seekPending or (catchingUp and not playable)
+        report(state, ctx, blocked, paused, effects)
+        return effects
+    end function
+
+    ' ---- Carrying out a command ----
+
+    function runPending(state as object, ctx as object) as object
+        pending = state.pending
+        command = pending.command
+        if ctx.serverNow = invalid
+            if ctx.now - pending.acceptedAt >= 3000 and not state.clockNoticeSent
+                state.clockNoticeSent = true
+                return [notice("Can't sync with the party yet")]
+            end if
+            return []
+        end if
+        if ctx.serverNow < command.executeAt
+            return []
+        end if
+
+        sample = ctx.sample
+        missing = sample = invalid
+        if not missing
+            missing = sample.sessionId = "" or sample.selectionRevision < ctx.room.selectionRevision
+        end if
+        waiting = missing
+        if not missing
+            waiting = sample.seekPending
+        end if
+        if waiting
+            if pending.deferredSince = invalid
+                pending.deferredSince = ctx.now
+            end if
+            if missing or ctx.now - pending.deferredSince < 5000
+                return []
+            end if
+        end if
+
+        state.pending = invalid
+        state.clockNoticeSent = false
+        if command.selectionRevision <> ctx.room.selectionRevision or sample.selectionRevision <> ctx.room.selectionRevision
+            return []
+        end if
+        if command.sessionId <> "" and command.sessionId <> sample.sessionId
+            return []
+        end if
+        if pending.connection <> ctx.connection
+            return []
+        end if
+        return execute(state, ctx, command)
+    end function
+
+    function execute(state as object, ctx as object, command as object) as object
+        sample = ctx.sample
+        effects = []
+        plays = command.action = "play" and command.playbackState <> "waiting"
+        if command.action = "seek"
+            plays = command.playbackState = "playing"
+        end if
+        wasFollowing = false
+        if state.reference <> invalid
+            wasFollowing = state.reference.playing
+        end if
+        reference = { position: command.position, executeAt: command.executeAt, playing: plays }
+        target = referenceAt(reference, ctx.serverNow)
+        drift = target - localPosition(ctx)
+        state.measureLead = false
+        if not plays
+            effects.Push(setPlaying(false))
+        end if
+        if command.action = "seek"
+            effects.Push({ kind: "seek", seconds: target })
+            state.lastBusyAt = ctx.now
+        else
+            choice = decide(drift, plays, sample, target)
+            if choice = "none"
+                if plays and Abs(drift) <= DEADBAND
+                    settleReloads(state.budget)
+                end if
+            else if choice = "seek"
+                seekWithLead(state, ctx, target, plays and wasFollowing and sample.isPlaying, effects)
+            else if not seekOrReload(state, ctx, target, plays, effects)
+                state.deferredReload = true
+            end if
+        end if
+        if plays
+            effects.Push(setPlaying(true))
+        end if
+        state.reference = reference
+        state.appliedAt = ctx.now
+        if state.seekTarget <> invalid
+            answered = false
+            if state.answeredTarget <> invalid
+                answered = state.answeredTarget = state.seekTarget
+            end if
+            if answered or (command.action = "seek" and Abs(state.seekTarget - command.position) <= 1)
+                state.seekTarget = invalid
+            end if
+        end if
+        state.hold = { commandId: command.commandId, playing: plays, since: ctx.now, released: false }
+        state.readiness = invalid
+        if command.playbackState = "waiting"
+            seekTarget = invalid
+            if command.action = "seek"
+                seekTarget = command.position
+            end if
+            state.readiness = {
+                commandId: command.commandId,
+                seekTarget: seekTarget,
+                armedGeneration: ctx.room.generation,
+                lastSentAt: invalid
+            }
+        end if
+        return effects
+    end function
+
+    ' How to close a gap: "none", "seek" or "seekOrReload".
+    function decide(drift as double, plays as boolean, sample as object, target as double) as string
+        gap = Abs(drift)
+        inReach = reachable(sample, target)
+        if plays and sample.playWhenReady
+            if gap > 5
+                return "seekOrReload"
+            else if gap <= 1
+                return "none"
+            else if inReach
+                return "seek"
+            else if sample.isPlaying
+                return "seekOrReload"
+            end if
+            return "none"
+        end if
+        if gap > 5
+            return "seekOrReload"
+        else if gap > 1 and inReach
+            return "seek"
+        end if
+        return "none"
+    end function
+
+    ' ---- Regular duties ----
+
+    ' Tells the room which playback session this screen uses. True once the
+    ' room has confirmed it.
+    function attach(state as object, ctx as object, effects as object) as boolean
+        sessionId = ctx.sample.sessionId
+        key = ctx.connection.ToStr() + "|" + sessionId
+        if state.attachedKey = key and ctx.echoedSession = sessionId
+            return true
+        end if
+        due = state.attachSentAt = invalid
+        if not due
+            if state.attachedKey <> key
+                newConnection = Left(state.attachedKey, Len(ctx.connection.ToStr()) + 1) <> ctx.connection.ToStr() + "|"
+                due = newConnection or ctx.now - state.attachSentAt >= 500
+            else
+                due = ctx.now - state.attachSentAt >= 2000
+            end if
+        end if
+        if due
+            state.attachedKey = key
+            state.attachSentAt = ctx.now
+            effects.Push(send({ type: "attach_session", session_id: sessionId }))
+        end if
+        return false
+    end function
+
+    ' The room waits until everyone is at its position: say when we are.
+    sub answerReadiness(state as object, ctx as object, playable as boolean, paused as boolean, effects as object)
+        readiness = state.readiness
+        if readiness = invalid
+            return
+        end if
+        newer = ctx.room.generation <> readiness.armedGeneration
+        if newer and (ctx.room.playbackState <> "waiting" or ctx.room.selfReady)
+            state.readiness = invalid
+            return
+        end if
+        if state.pending <> invalid or not playable
+            return
+        end if
+        position = localPosition(ctx)
+        if readiness.seekTarget <> invalid and ctx.sample.status <> "ended"
+            tolerance = 5
+            if ctx.room.isHost
+                tolerance = 15
+            end if
+            if Abs(position - readiness.seekTarget) > tolerance
+                return
+            end if
+        end if
+        if not elapsed(readiness.lastSentAt, ctx.now, 500)
+            return
+        end if
+        readiness.lastSentAt = ctx.now
+        state.lastReportAt = ctx.now
+        effects.Push(send(playerFrame("ready", ctx, paused, readiness.commandId)))
+        frame = playerFrame("state_report", ctx, paused, readiness.commandId)
+        frame.is_ready = true
+        effects.Push(send(frame))
+    end sub
+
+    ' The room went on without this screen: say when it can follow again.
+    function catchUp(state as object, ctx as object, playable as boolean, paused as boolean, effects as object) as boolean
+        if state.readiness <> invalid
+            return true
+        end if
+        if not ctx.room.selfCatchingUp or ctx.room.selfReady
+            state.catchUpSentAt = invalid
+            return false
+        end if
+        if state.pending = invalid and playable and elapsed(state.catchUpSentAt, ctx.now, 500)
+            state.catchUpSentAt = ctx.now
+            commandId = ""
+            if state.hold <> invalid
+                commandId = state.hold.commandId
+            else
+                commandId = state.reportedCommandId
+            end if
+            effects.Push(send(playerFrame("ready", ctx, paused, commandId)))
+        end if
+        return true
+    end function
+
+    sub reportStall(state as object, ctx as object, stalled as boolean, paused as boolean, effects as object)
+        if not stalled
+            state.stalledSince = invalid
+            state.stallSent = false
+            return
+        end if
+        if state.stalledSince = invalid
+            state.stalledSince = ctx.now
+        end if
+        if not state.stallSent and ctx.now - state.stalledSince >= 2000 and ctx.room.playbackState = "playing"
+            state.stallSent = true
+            effects.Push(send(playerFrame("buffering", ctx, paused, "")))
+        end if
+    end sub
+
+    ' A new stream was needed but too many were opened lately: try again.
+    sub retryReload(state as object, ctx as object, effects as object)
+        sample = ctx.sample
+        if not state.deferredReload or state.pending <> invalid or sample.seekPending or ctx.serverNow = invalid
+            return
+        end if
+        if not sample.isPlaying and not sample.playWhenReady
+            return
+        end if
+        if state.reference = invalid
+            state.deferredReload = false
+            return
+        end if
+        if not state.reference.playing
+            state.deferredReload = false
+            return
+        end if
+        target = referenceAt(state.reference, ctx.serverNow)
+        drift = target - localPosition(ctx)
+        if decide(drift, true, sample, target) = "none"
+            state.deferredReload = false
+            if Abs(drift) <= DEADBAND
+                settleReloads(state.budget)
+            end if
+        else if seekOrReload(state, ctx, target, true, effects)
+            state.deferredReload = false
+        end if
+    end sub
+
+    ' Closes the gap that builds up while everyone plays.
+    sub correctDrift(state as object, ctx as object, stalled as boolean, effects as object)
+        sample = ctx.sample
+        if state.pending <> invalid or state.reference = invalid or ctx.serverNow = invalid or effectsMove(effects)
+            return
+        end if
+        if not state.reference.playing or ctx.room.playbackState <> "playing" or not sample.isPlaying or sample.status <> "ready"
+            return
+        end if
+        if sample.seekPending or stalled or state.budget.startedAt <> invalid or state.deferredReload
+            return
+        end if
+        since = latest(latest(state.appliedAt, state.lastBusyAt), state.lastLoopSeekAt)
+        if ctx.now - since < 1000
+            return
+        end if
+        target = referenceAt(state.reference, ctx.serverNow)
+        if sample.duration > 0 and target >= sample.duration
+            return
+        end if
+        drift = target - localPosition(ctx)
+        if state.measureLead
+            state.measureLead = false
+            leadLanded(state.lead, drift)
+        end if
+        if Abs(drift) <= DEADBAND
+            settleReloads(state.budget)
+            return
+        end if
+        inReach = reachable(sample, target)
+        ' Every seek interrupts the picture on Roku, so small gaps stay.
+        if not (Abs(drift) > 5 or (Abs(drift) > 1.5 and inReach))
+            return
+        end if
+        if ctx.now - latest(state.lastBusyAt, state.lastLoopSeekAt) < state.lead.intervalMs
+            return
+        end if
+        if inReach
+            seekWithLead(state, ctx, target, true, effects)
+        else if not seekOrReload(state, ctx, target, true, effects)
+            return
+        end if
+        state.lastLoopSeekAt = ctx.now
+    end sub
+
+    ' The regular report of where this screen is.
+    sub report(state as object, ctx as object, blocked as boolean, paused as boolean, effects as object)
+        hold = state.hold
+        if hold <> invalid
+            age = ctx.now - hold.since
+            if age >= 250 and not ctx.sample.seekPending and hold.playing <> paused
+                state.reportedCommandId = hold.commandId
+                state.hold = invalid
+                hold = invalid
+            else if age >= 3000
+                hold.released = true
+            end if
+        end if
+        if blocked
+            return
+        end if
+        if hold <> invalid
+            if not hold.released
+                return
+            end if
+        end if
+        due = dueIn(state, ctx)
+        if due <> invalid
+            if due <= 250
+                return
+            end if
+        end if
+        if elapsed(state.lastReportAt, ctx.now, 1500)
+            state.lastReportAt = ctx.now
+            effects.Push(send(playerFrame("state_report", ctx, paused, state.reportedCommandId)))
+        end if
+    end sub
+
+    ' ---- Moving the player ----
+
+    sub seekWithLead(state as object, ctx as object, target as double, useLead as boolean, effects as object)
+        goal = target
+        if useLead and state.lead.seconds > 0
+            led = target + state.lead.seconds
+            if reachable(ctx.sample, led)
+                goal = led
+            end if
+        end if
+        state.measureLead = useLead
+        state.lastBusyAt = ctx.now
+        effects.Push({ kind: "seek", seconds: goal })
+    end sub
+
+    ' Seeks when the target is in reach and opens a new stream otherwise.
+    ' False when a new stream is not allowed yet.
+    function seekOrReload(state as object, ctx as object, target as double, roomMoves as boolean, effects as object) as boolean
+        if reachable(ctx.sample, target)
+            seekWithLead(state, ctx, target, false, effects)
+            return true
+        end if
+        if not reloadAllowed(state.budget, ctx.now)
+            return false
+        end if
+        resetLead(state.lead)
+        state.measureLead = false
+        state.lastBusyAt = ctx.now
+        effects.Push({ kind: "seek", seconds: beginReload(state.budget, target, ctx.now, ctx.sample.duration, roomMoves) })
+        return true
+    end function
+
+    function reachable(sample as object, target as double) as boolean
+        if target < sample.reachStart
+            return false
+        end if
+        return sample.reachEnd < 0 or target <= sample.reachEnd
+    end function
+
+    ' ---- Seek lead: how far ahead to aim so the player lands in step ----
+
+    function newLead() as object
+        return { seconds: 0#, intervalMs: 1000# }
+    end function
+
+    sub resetLead(lead as object)
+        lead.seconds = 0#
+        lead.intervalMs = 1000#
+    end sub
+
+    ' After a seek landed `leftover` seconds short of the room.
+    sub leadLanded(lead as object, leftover as double)
+        seconds = lead.seconds + leftover
+        if seconds < 0
+            seconds = 0#
+        else if seconds > 4
+            seconds = 4#
+        end if
+        lead.seconds = seconds
+        if Abs(leftover) > 1
+            lead.intervalMs = lead.intervalMs * 2
+            if lead.intervalMs > 16000
+                lead.intervalMs = 16000#
+            end if
+        else
+            lead.intervalMs = 1000#
+        end if
+    end sub
+
+    ' ---- Reload budget: keeps one screen from opening stream after stream ----
+
+    function newBudget() as object
+        return { startedAt: invalid, target: 0#, attempts: 0, nextAllowedAt: 0#, lastLoadSeconds: 0# }
+    end function
+
+    function reloadAllowed(budget as object, now as double) as boolean
+        return budget.startedAt = invalid and now >= budget.nextAllowedAt
+    end function
+
+    ' Starts a reload and returns the position to open, ahead of the target by
+    ' the time the last one took when the room keeps moving.
+    function beginReload(budget as object, target as double, now as double, duration as double, roomMoves as boolean) as double
+        aimed = target
+        if roomMoves
+            ahead = budget.lastLoadSeconds
+            if ahead > 10
+                ahead = 10#
+            end if
+            aimed = target + ahead
+        end if
+        if duration > 0 and aimed > duration
+            aimed = duration
+        end if
+        aimed = latest(aimed, latest(0#, target))
+        budget.startedAt = now
+        budget.target = aimed
+        return aimed
+    end function
+
+    function reloadLanded(budget as object, position as double) as boolean
+        if budget.startedAt = invalid
+            return false
+        end if
+        return position >= budget.target - 0.4 and position <= budget.target + 2
+    end function
+
+    sub landReload(budget as object, now as double)
+        budget.lastLoadSeconds = (now - budget.startedAt) / 1000
+        finishReload(budget, now)
+    end sub
+
+    sub expireReload(budget as object, now as double)
+        if budget.startedAt = invalid
+            return
+        end if
+        if now - budget.startedAt >= 30000
+            finishReload(budget, now)
+        end if
+    end sub
+
+    sub finishReload(budget as object, now as double)
+        waits = [10000, 20000, 40000, 60000]
+        index = budget.attempts
+        if index > 3
+            index = 3
+        end if
+        budget.startedAt = invalid
+        budget.nextAllowedAt = now + waits[index]
+        budget.attempts = budget.attempts + 1
+    end sub
+
+    sub abandonReload(budget as object)
+        budget.startedAt = invalid
+    end sub
+
+    sub settleReloads(budget as object)
+        if budget.startedAt = invalid
+            budget.attempts = 0
+            budget.nextAllowedAt = 0#
+        end if
+    end sub
+
+    sub resetReloads(budget as object)
+        budget.startedAt = invalid
+        budget.attempts = 0
+        budget.nextAllowedAt = 0#
+    end sub
+
+    ' ---- Small helpers ----
+
+    function playingRoom(ctx as object) as boolean
+        if ctx.room = invalid
+            return false
+        end if
+        return ctx.room.phase = "playing"
+    end function
+
+    ' Where the room is at a server time.
+    function referenceAt(reference as object, serverNow as double) as double
+        if not reference.playing or serverNow <= reference.executeAt
+            return reference.position
+        end if
+        return reference.position + (serverNow - reference.executeAt) / 1000
+    end function
+
+    ' Where the player is now: the last known position plus the time since.
+    function localPosition(ctx as object) as double
+        sample = ctx.sample
+        if not sample.isPlaying or sample.status <> "ready"
+            return sample.position
+        end if
+        since = ctx.now - sample.sampledAt
+        if since < 0
+            since = 0#
+        else if since > 1000
+            since = 1000#
+        end if
+        return sample.position + since / 1000
+    end function
+
+    function playerFrame(frameType as string, ctx as object, paused as boolean, commandId as string) as object
+        frame = {
+            type: frameType,
+            session_id: ctx.sample.sessionId,
+            position_seconds: localPosition(ctx),
+            is_paused: paused
+        }
+        if commandId <> ""
+            frame.command_id = commandId
+        end if
+        return frame
+    end function
+
+    function effectsMove(effects as object) as boolean
+        for each effect in effects
+            if effect.kind = "seek"
+                return true
+            end if
+        end for
+        return false
+    end function
+
+    function elapsed(since as dynamic, now as double, ms as integer) as boolean
+        if since = invalid
+            return true
+        end if
+        return now - since >= ms
+    end function
+
+    function latest(a as double, b as double) as double
+        if a > b
+            return a
+        end if
+        return b
+    end function
+
+    function send(frame as object) as object
+        return { kind: "send", frame: frame }
+    end function
+
+    function notice(text as string) as object
+        return { kind: "notice", text: text }
+    end function
+
+    function setPlaying(value as boolean) as object
+        return { kind: "setPlaying", value: value }
+    end function
+
+end namespace
