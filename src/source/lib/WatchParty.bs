@@ -271,7 +271,8 @@ namespace Prairie.WatchParty
     ' --- Party codes and invites.
 
     function normalizeCode(text as string) as string
-        return CreateObject("roRegex", "[\s-]+", "").ReplaceAll(text, "").Trim().ToUpper()
+        code = CreateObject("roRegex", "[\s-]+", "").ReplaceAll(text, "")
+        return UCase(code.toStr())
     end function
 
     function isCode(text as string) as boolean
