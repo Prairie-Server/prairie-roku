@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!--
+  The A–Z rail at the right of a title-sorted library: # and A to Z, one
+  36 x 29 px cell each. Letters without titles are dimmed and skipped. The
+  letter of the focused card (currentLetter) is amber; with focus the picked
+  letter gets the focus fill. Up / Down move (held, they repeat) and OK asks
+  for the letter's position in jumpRequested. Keys past either end, and all
+  others, go to the screen.
+-->
+<component name="AlphabetRail" extends="Group">
+    <interface>
+        <field id="letterIndex" type="assocarray" onChange="paint" />
+        <field id="currentLetter" type="string" value="" onChange="paint" />
+        <field id="jumpRequested" type="integer" value="-1" alwaysNotify="true" />
+    </interface>
+    <script type="text/brightscript" uri="AlphabetRail.bs" />
+    <script type="text/brightscript" uri="pkg:/components/Fonts.bs" />
+    <children>
+        <Rectangle id="fill" width="36" height="29" color="0x6C4D19FF" visible="false" />
+        <Group id="cells" />
+        <Timer id="repeat" />
+    </children>
+</component>

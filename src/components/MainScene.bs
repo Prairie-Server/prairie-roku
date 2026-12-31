@@ -9,6 +9,7 @@ import "pkg:/source/lib/Nav.bs"
 import "pkg:/source/lib/DetailChain.bs"
 import "pkg:/source/lib/Libraries.bs"
 import "pkg:/source/lib/Catalog.bs"
+import "pkg:/source/lib/LetterIndex.bs"
 import "pkg:/source/lib/Collections.bs"
 import "pkg:/source/lib/Watch.bs"
 import "pkg:/source/lib/Playback.bs"
@@ -57,7 +58,13 @@ sub init()
     m.session = Prairie.Session.loadSession(m.store)
     m.pinProfile = invalid
     m.catalogItems = []
+    m.catalogStart = 0
     m.catalogRead = 0
+    ' The list position of each item in catalogItems: hidden titles leave gaps.
+    m.catalogPositions = []
+    m.catalogWindow = invalid
+    m.libraryPlace = invalid
+    m.letterKey = ""
     m.catalogSnapshot = ""
     m.catalogHasMore = false
     m.browseLibrary = invalid
@@ -1088,8 +1095,12 @@ sub applyLibraryTabNav(screen as object)
     screen.observeField("navRequested", "onHomeNavRequested")
 end sub
 
-sub showLibraryBrowse(library as object)
+' place: { libraryId, sortKey, sortOrder, typeFilter, index } reopens the
+' page where the viewer left it.
+sub showLibraryBrowse(library as object, place = invalid as dynamic)
     clearScreen()
+    m.libraryPlace = invalid
+    m.letterKey = ""
     m.route = "library"
     m.browseLibrary = library
     m.browseCollection = invalid
@@ -1097,6 +1108,11 @@ sub showLibraryBrowse(library as object)
     m.catalogSnapshot = ""
     m.catalogHasMore = false
     screen = CreateObject("roSGNode", "CatalogBrowseScreen")
+    if place <> invalid
+        screen.typeFilter = place.typeFilter
+        screen.sortKey = place.sortKey
+        screen.sortOrder = place.sortOrder
+    end if
     if library.type <> invalid
         screen.libraryType = library.type
     end if
@@ -1106,10 +1122,16 @@ sub showLibraryBrowse(library as object)
     screen.observeField("cardOptionsRequested", "onCardOptionsRequested")
     screen.observeField("loadMoreRequested", "onCatalogLoadMore")
     screen.observeField("queryChanged", "onCatalogQueryChanged")
+    screen.observeField("jumpRequested", "onCatalogJump")
+    screen.observeField("previousRequested", "onCatalogPrevious")
     screen.observeField("backRequested", "onLibraryBrowseBack")
     m.screenHost.appendChild(screen)
     m.screen = screen
-    loadCatalogPage(false)
+    if place <> invalid
+        jumpCatalogTo(place.index)
+    else
+        loadCatalogPage(false)
+    end if
 end sub
 
 sub showSearch()
@@ -1850,17 +1872,15 @@ sub loadLibraries()
     m.httpTask.control = "RUN"
 end sub
 
-function buildCatalogQuery(append as boolean) as object
+' snapshot: the loaded list's window cursor for more of that list, or "" to
+' read a new one.
+function buildCatalogQuery(offset as integer, limit as integer, snapshot as string) as object
     query = {
-        limit: 48
+        limit: limit,
+        offset: offset
     }
-    if append
-        query.offset = m.catalogRead
-        if m.catalogSnapshot.len() > 0
-            query.snapshot = m.catalogSnapshot
-        end if
-    else
-        query.offset = 0
+    if snapshot.len() > 0
+        query.snapshot = snapshot
     end if
 
     if m.route = "section" and m.browseSection <> invalid
@@ -1892,19 +1912,100 @@ function buildCatalogQuery(append as boolean) as object
 end function
 
 sub loadCatalogPage(append as boolean)
+    if append
+        loadCatalogWindow("catalogMore", m.catalogRead, 48, m.catalogSnapshot)
+    else
+        loadCatalogWindow("catalog", 0, 48, "")
+    end if
+end sub
+
+sub loadCatalogWindow(pending as string, offset as integer, limit as integer, snapshot as string)
     if m.session = invalid
         return
     end if
-    if append
-        m.pending = "catalogMore"
-    else
-        m.pending = "catalog"
-    end if
+    m.pending = pending
     if m.screen <> invalid and m.screen.hasField("busy")
+        m.screen.errorText = ""
         m.screen.busy = true
     end if
-    m.httpTask.request = Prairie.Catalog.buildCatalogRequest(buildCatalogQuery(append), Prairie.Api.sessionOptions(m.session))
+    m.httpTask.request = Prairie.Catalog.buildCatalogRequest(buildCatalogQuery(offset, limit, snapshot), Prairie.Api.sessionOptions(m.session))
     m.httpTask.control = "RUN"
+end sub
+
+' Loads a library's list from the row that holds a position.
+sub jumpCatalogTo(position as integer)
+    m.catalogWindow = Prairie.LetterIndex.jumpWindow(position, 7, 48)
+    loadCatalogWindow("catalogJump", m.catalogWindow.start, 48, "")
+end sub
+
+' A letter was picked: focus its first title, loading it when it is not in
+' the list yet.
+sub onCatalogJump()
+    if m.route <> "library" or m.pending <> ""
+        return
+    end if
+    position = m.screen.jumpRequested
+    if m.catalogPositions.count() > 0 and position >= m.catalogStart and position < m.catalogRead
+        m.screen.callFunc("focusItem", Prairie.LetterIndex.cardAt(m.catalogPositions, position))
+    else
+        jumpCatalogTo(position)
+    end if
+end sub
+
+' Up from the first row of a list that starts after a jump.
+sub onCatalogPrevious()
+    if m.route <> "library" or m.pending <> "" or m.catalogStart = 0
+        return
+    end if
+    window = Prairie.LetterIndex.previousWindow(m.catalogStart, 7, 7)
+    m.catalogWindow = window
+    loadCatalogWindow("catalogPrevious", window.offset, window.limit, m.catalogSnapshot)
+end sub
+
+' The list that the letters belong to.
+function currentLetterKey() as string
+    return m.browseLibrary.id.toStr() + "|" + m.screen.typeFilter + "|" + m.screen.sortOrder
+end function
+
+' Reads where each letter starts, once per list. The rail is optional: it
+' stays hidden when this fails.
+sub loadLetterIndex()
+    if m.route <> "library" or m.session = invalid or m.screen.sortKey <> "title"
+        return
+    end if
+    key = currentLetterKey()
+    if key = m.letterKey
+        return
+    end if
+    m.letterKey = key
+    task = CreateObject("roSGNode", "HttpTask")
+    task.addFields({ letterKey: key, screenGeneration: m.screenGeneration })
+    task.observeField("response", "onLetterIndexResponse")
+    m.lettersTask = task
+    task.request = Prairie.LetterIndex.buildRequest({
+        libraryId: m.browseLibrary.id,
+        type: m.screen.typeFilter,
+        order: m.screen.sortOrder
+    }, Prairie.Api.sessionOptions(m.session))
+    task.control = "RUN"
+end sub
+
+sub onLetterIndexResponse(event as object)
+    task = event.getRoSGNode()
+    if task = invalid
+        return
+    end if
+    response = event.getData()
+    task.unobserveField("response")
+    if task.screenGeneration <> m.screenGeneration or task.letterKey <> m.letterKey or m.route <> "library"
+        return
+    end if
+    if response = invalid or response.ok <> true
+        ' The next page that loads asks again.
+        m.letterKey = ""
+        return
+    end if
+    m.screen.letterIndex = Prairie.LetterIndex.fromResponse(response.data)
 end sub
 
 sub startCollectionsLoad()
@@ -2545,6 +2646,15 @@ sub onCatalogItemSelected()
         return
     end if
     m.detailChain = invalid
+    if m.route = "library" and m.screen.selectedIndex >= 0 and m.screen.selectedIndex < m.catalogPositions.count()
+        m.libraryPlace = {
+            libraryId: m.browseLibrary.id,
+            sortKey: m.screen.sortKey,
+            sortOrder: m.screen.sortOrder,
+            typeFilter: m.screen.typeFilter,
+            index: m.catalogPositions[m.screen.selectedIndex]
+        }
+    end if
     showItemDetail(contentId)
 end sub
 
@@ -2582,7 +2692,11 @@ sub onDetailBack()
     else if back = "tab" and m.browseTab <> invalid
         showTabBrowse()
     else if back = "library" and m.browseLibrary <> invalid
-        showLibraryBrowse(m.browseLibrary)
+        place = m.libraryPlace
+        if place <> invalid and place.libraryId <> m.browseLibrary.id
+            place = invalid
+        end if
+        showLibraryBrowse(m.browseLibrary, place)
     else if back = "collection" and m.browseCollection <> invalid
         showCollectionBrowse(m.browseCollection)
     else if back = "search"
@@ -2874,6 +2988,11 @@ sub onCatalogQueryChanged()
     m.catalogItems = []
     m.catalogSnapshot = ""
     m.catalogHasMore = false
+    if m.route = "library" and m.screen.sortKey = "title" and currentLetterKey() <> m.letterKey
+        ' Another list's letters.
+        m.letterKey = ""
+        m.screen.letterIndex = invalid
+    end if
     loadCatalogPage(false)
 end sub
 
@@ -2906,15 +3025,64 @@ sub onSearchSubmit()
     m.httpTask.control = "RUN"
 end sub
 
-sub applyCatalogPage(page as object, append as boolean)
+' The rows before a list that starts after a jump: focus moves up into them.
+sub applyPreviousCatalogPage(page as object)
+    items = page.items
+    added = items.count()
+    items.append(m.catalogItems)
+    m.catalogItems = items
+    m.catalogStart = m.catalogWindow.offset
+    positions = Prairie.LetterIndex.shifted(page.positions, m.catalogStart)
+    positions.append(m.catalogPositions)
+    m.catalogPositions = positions
+    place = added + m.screen.focusedIndex
+    if m.screen.focusedIndex < 7
+        ' Still on the row that Up came from.
+        place = place - 7
+    end if
+    if place < 0
+        place = 0
+    end if
+    m.screen.listStart = m.catalogStart
+    m.screen.positions = m.catalogPositions
+    m.screen.placeIndex = place
+    m.screen.items = m.catalogItems
+    m.screen.busy = false
+    m.screen.callFunc("focusDefault")
+end sub
+
+sub applyCatalogPage(page as object, pending as string)
+    append = pending = "catalogMore"
+    if pending = "catalogJump" and page.read = 0 and m.catalogWindow.start > 0
+        ' The library shrank below the position: start at the top.
+        jumpCatalogTo(0)
+        return
+    end if
+    if m.route = "library" and not append
+        m.catalogStart = 0
+        if pending = "catalogJump"
+            m.catalogStart = m.catalogWindow.start
+        end if
+        m.screen.listStart = m.catalogStart
+    end if
     if append
+        m.catalogPositions.append(Prairie.LetterIndex.shifted(page.positions, m.catalogRead))
         m.catalogRead = m.catalogRead + page.read
         for each item in page.items
             m.catalogItems.push(item)
         end for
     else
         m.catalogItems = page.items
+        m.catalogPositions = page.positions
         m.catalogRead = page.read
+        if pending = "catalogJump"
+            m.catalogPositions = Prairie.LetterIndex.shifted(page.positions, m.catalogStart)
+            m.catalogRead = m.catalogStart + page.read
+            m.screen.placeIndex = Prairie.LetterIndex.cardAt(m.catalogPositions, m.catalogStart + m.catalogWindow.focus)
+        end if
+    end if
+    if m.route = "library"
+        m.screen.positions = m.catalogPositions
     end if
     m.catalogHasMore = false
     if page.has_more = true
@@ -2935,6 +3103,7 @@ sub applyCatalogPage(page as object, append as boolean)
         if m.catalogHasMore and page.items.count() = 0 and page.read > 0
             loadCatalogPage(true)
         end if
+        loadLetterIndex()
     end if
 end sub
 
@@ -3333,9 +3502,10 @@ sub onHttpResponse()
         if libraries.count() = 0
             m.screen.errorText = "No libraries yet"
         end if
-    else if pending = "catalog" or pending = "catalogMore"
-        page = Prairie.Catalog.pageFromResponse(response.data)
-        applyCatalogPage(page, pending = "catalogMore")
+    else if pending = "catalog" or pending = "catalogMore" or pending = "catalogJump"
+        applyCatalogPage(Prairie.Catalog.pageFromResponse(response.data), pending)
+    else if pending = "catalogPrevious"
+        applyPreviousCatalogPage(Prairie.Catalog.pageFromResponse(response.data))
     else if pending = "search"
         page = Prairie.Catalog.pageFromResponse(response.data)
         m.screen.items = page.items
