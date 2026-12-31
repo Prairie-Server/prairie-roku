@@ -26,9 +26,11 @@ function strip(bs, strings = false) {
 /** What is wrong with the icons `target` is given in `code`, or undefined. */
 function assignedIconProblem(code, target, hasIcon) {
   const values = (name) =>
-    [...code.matchAll(new RegExp(`(?<![\\w.])${escaped(name)}[ \\t]*=(?!=)[ \\t]*([^\\n]*)`, "gi"))].map(
-      (match) => match[1].trim(),
-    );
+    [
+      ...code.matchAll(
+        new RegExp(`(?<![\\w.])${escaped(name)}[ \\t]*=(?!=)[ \\t]*([^\\n]*)`, "gi"),
+      ),
+    ].map((match) => match[1].trim());
   const icons = values(`${target}.icon`);
   if (!icons.length) return "has no icon";
   for (const value of icons) {
