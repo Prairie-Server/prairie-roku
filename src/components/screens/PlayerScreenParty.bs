@@ -113,9 +113,15 @@ function partySample() as object
     if not isPlaying
         sampledAt = Prairie.PartyClock.nowMs()
     end if
+    ' A seek waiting for its stream counts, so a newer command is compared
+    ' with where this player is going.
+    position = m.top.positionSeconds
+    if m.partyQueuedSeek >= 0
+        position = m.partyQueuedSeek
+    end if
     reach = partyReach()
     return {
-        position: m.top.positionSeconds,
+        position: position,
         sampledAt: sampledAt,
         duration: m.top.durationSeconds,
         playWhenReady: m.partyWantsPlaying,
