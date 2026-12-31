@@ -266,7 +266,7 @@ namespace tests
             m.follow()
             m.ctx.room.selfCatchingUp = true
             m.ctx.room.selfReady = false
-            m.assertStringContains(m.kinds(Prairie.PartySync.advance(m.state, m.ctx)), "ready")
+            m.assertTrue(Instr(1, m.kinds(Prairie.PartySync.advance(m.state, m.ctx)), "ready") > 0)
             m.ctx.room.selfReady = true
             Prairie.PartySync.advance(m.state, m.ctx)
             m.assertInvalid(m.state.catchUpSentAt)

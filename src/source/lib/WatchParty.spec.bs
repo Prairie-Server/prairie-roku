@@ -134,7 +134,7 @@ namespace tests
             m.assertFalse(Prairie.WatchParty.osSupported("15"))
             m.assertTrue(Prairie.WatchParty.osSupported(17))
             m.assertFalse(Prairie.WatchParty.osSupported(invalid))
-            m.assertStringContains(Prairie.WatchParty.oldRokuText(), "Roku OS 16")
+            m.assertTrue(Instr(1, Prairie.WatchParty.oldRokuText(), "Roku OS 16") > 0)
         end sub
 
         @describe("codes and invites")
@@ -271,11 +271,11 @@ namespace tests
 
         @it("explains an empty lobby")
         sub _()
-            m.assertStringContains(Prairie.WatchParty.emptyText(m.room()), "Add to party")
+            m.assertTrue(Instr(1, Prairie.WatchParty.emptyText(m.room()), "Add to party") > 0)
             guest = m.guest()
             m.assertEqual(Prairie.WatchParty.emptyText(guest), "Waiting for the host to pick something.")
             guest.selectionMode = "vote"
-            m.assertStringContains(Prairie.WatchParty.emptyText(guest), "Suggest a title")
+            m.assertTrue(Instr(1, Prairie.WatchParty.emptyText(guest), "Suggest a title") > 0)
         end sub
 
         @it("announces what others do")
@@ -361,12 +361,12 @@ namespace tests
             state = { room: m.guest(), votesKnown: true, connected: true, suggestions: [] }
             view = Prairie.WatchParty.roomView(state, m.caps, "")
             m.assertEqual(m.buttonIds(view), "ready,browse,leave")
-            m.assertStringContains(view.notes[0], "host is away")
+            m.assertTrue(Instr(1, view.notes[0], "host is away") > 0)
             state.room.selfReady = true
             state.connected = false
             view = Prairie.WatchParty.roomView(state, m.caps, "")
             m.assertEqual(view.buttons[0].label, "You're ready")
-            m.assertStringContains(view.notes[0], "Reconnecting")
+            m.assertTrue(Instr(1, view.notes[0], "Reconnecting") > 0)
         end sub
 
         @it("offers the way back to a playing video")
@@ -388,7 +388,7 @@ namespace tests
             state = { room: m.room(), votesKnown: true, connected: true, suggestions: [suggestion] }
             view = Prairie.WatchParty.roomView(state, m.caps, "")
             shown = view.suggestions[0]
-            m.assertStringContains(shown.label, "… · 2 votes")
+            m.assertTrue(Instr(1, shown.label, "… · 2 votes") > 0)
             m.assertEqual(shown.actions[0].action.kind, "vote")
             m.assertEqual(shown.actions[1].action.kind, "promote")
             suggestion.votedByMe = true
