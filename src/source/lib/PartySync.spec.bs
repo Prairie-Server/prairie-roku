@@ -361,7 +361,7 @@ namespace tests
             m.assertFalse(m.state.deferredReload)
         end sub
 
-        @it("gives up a delayed reload once the room paused or the player is there")
+        @it("gives up a delayed reload once the player is there")
         sub _()
             m.follow()
             m.state.deferredReload = true
@@ -374,6 +374,21 @@ namespace tests
             m.state.deferredReload = true
             m.state.reference = invalid
             Prairie.PartySync.advance(m.state, m.ctx)
+            m.assertFalse(m.state.deferredReload)
+        end sub
+
+        @it("still opens a delayed stream when the room is paused")
+        sub _()
+            m.follow()
+            m.ctx.sample.isPlaying = false
+            m.ctx.sample.playWhenReady = false
+            m.ctx.sample.reachEnd = 20#
+            m.state.reference.playing = false
+            m.state.reference.position = 300#
+            m.state.deferredReload = true
+            effects = Prairie.PartySync.advance(m.state, m.ctx)
+            m.assertEqual(effects[0].kind, "seek")
+            m.assertTrue(effects[0].seconds = 300)
             m.assertFalse(m.state.deferredReload)
         end sub
 

@@ -18,6 +18,10 @@ sub runSocket()
         publish("closed", "")
         return
     end if
+    ' Set before the observer was in place, it would never be noticed.
+    if m.top.closeRequested
+        return
+    end if
     socket.SetMessagePort(port)
     socket.SetCertificatesFile("common:/certs/ca-bundle.crt")
     socket.InitClientCertificates()

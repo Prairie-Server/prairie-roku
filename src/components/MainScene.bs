@@ -1059,6 +1059,7 @@ sub applyAppUpdateResponse(response as object)
 end sub
 
 sub onSettingsSwitchServer()
+    leavePartyForSession()
     showServerList("home")
 end sub
 

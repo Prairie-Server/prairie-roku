@@ -216,6 +216,14 @@ sub onPartyActionDone(response as object)
     end if
     if kind = "suggest" or kind = "remove" or kind = "vote" or kind = "unvote"
         m.party.suggestionsVersion++
+        if kind = "vote" or kind = "unvote"
+            ' Keeps the button right even when the refresh below fails.
+            for each suggestion in m.party.suggestions
+                if suggestion.id = action.suggestionId
+                    suggestion.votedByMe = kind = "vote"
+                end if
+            end for
+        end if
         refreshPartySuggestions()
     else
         reply = response.data
@@ -429,7 +437,7 @@ sub onPartyFrame(frame as dynamic, receivedAt as double)
             return
         end if
         runPartyEffects(Prairie.PartySync.accept(m.party.sync, partyContext(), command))
-        armPartyCommand()
+        advanceParty()
     else if kind = "suggestions_update"
         if Prairie.PartyRoom.broadcastSuggestions(m.party, Prairie.WatchParty.listOf(frame, "suggestions"))
             refreshPartySuggestions()
@@ -496,7 +504,9 @@ end sub
 sub armPartyCommand()
     m.partyCommandTimer.control = "stop"
     due = Prairie.PartySync.dueIn(m.party.sync, partyContext())
-    if due = invalid or due > 300
+    ' An overdue command waits for the player to settle: the regular tick
+    ' tries it again.
+    if due = invalid or due <= 0 or due > 300
         return
     end if
     m.partyCommandTimer.duration = 0.001

@@ -193,11 +193,12 @@ end sub
 ' Hidden children still take room in a LayoutGroup, so the row holds only
 ' the buttons that show; focus stays on the same button when it can.
 sub relayoutActions()
-    buttons = actionButtons()
     focused = invalid
-    if m.actions.isInFocusChain() and m.actionIndex < buttons.count()
-        focused = buttons[m.actionIndex]
-    end if
+    for each button in m.allActions
+        if button.isInFocusChain()
+            focused = button
+        end if
+    end for
     hadFocus = m.actions.isInFocusChain()
     while m.actions.getChildCount() > 0
         m.actions.removeChildIndex(0)

@@ -522,6 +522,9 @@ end sub
 sub pressScrub(direction as integer, stepSeconds as integer)
     if m.scrubTarget < 0
         m.scrubTarget = m.top.positionSeconds
+        if m.top.partySeekTarget >= 0
+            m.scrubTarget = m.top.partySeekTarget
+        end if
     end if
     m.holdDir = direction
     m.holdStep = stepSeconds
@@ -713,6 +716,11 @@ sub skipActiveSegment()
     intent = ""
     if m.activeSkip.kind = "intro" or m.activeSkip.kind = "recap"
         intent = "skip_" + m.activeSkip.kind
+    end if
+    if m.top.partyMode
+        ' The room may say no: the button goes once playback has moved on.
+        userSeek(target, intent)
+        return
     end if
     m.activeSkip = invalid
     m.skipGroup.visible = false

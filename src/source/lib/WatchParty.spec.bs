@@ -276,6 +276,9 @@ namespace tests
             m.assertEqual(Prairie.WatchParty.emptyText(guest), "Waiting for the host to pick something.")
             guest.selectionMode = "vote"
             m.assertTrue(Instr(1, Prairie.WatchParty.emptyText(guest), "Suggest a title") > 0)
+            host = m.room()
+            host.selectionMode = "vote"
+            m.assertTrue(Instr(1, Prairie.WatchParty.emptyText(host), "vote for one") > 0)
         end sub
 
         @it("announces what others do")
@@ -362,7 +365,7 @@ namespace tests
             view = Prairie.WatchParty.roomView(state, m.caps, "")
             m.assertEqual(m.buttonIds(view), "ready,browse,leave")
             m.assertTrue(Instr(1, view.notes[0], "host is away") > 0)
-            state.room.selfReady = true
+            state.room.me.lobbyReady = true
             state.connected = false
             view = Prairie.WatchParty.roomView(state, m.caps, "")
             m.assertEqual(view.buttons[0].label, "You're ready")

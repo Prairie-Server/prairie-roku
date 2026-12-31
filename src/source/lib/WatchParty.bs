@@ -501,7 +501,7 @@ namespace Prairie.WatchParty
 
     ' Shown when nothing is picked yet.
     function emptyText(room as object) as string
-        if room.selectionMode = "vote" and not room.isHost
+        if room.selectionMode = "vote"
             return "Nothing picked yet. Suggest a title, or vote for one below."
         end if
         if room.isHost
@@ -709,7 +709,7 @@ namespace Prairie.WatchParty
             buttons.push(roomButton("start", label, "play", { kind: "start" }))
         end if
         if can.canReady
-            ready = room.selfReady
+            ready = room.me <> invalid and room.me.lobbyReady
             label = "I'm ready"
             icon = "circle"
             if ready

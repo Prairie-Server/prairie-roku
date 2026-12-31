@@ -491,25 +491,22 @@ namespace Prairie.PartySync
         if not state.deferredReload or state.pending <> invalid or sample.seekPending or ctx.serverNow = invalid
             return
         end if
-        if not sample.isPlaying and not sample.playWhenReady
-            return
-        end if
         if state.reference = invalid
             state.deferredReload = false
             return
         end if
-        if not state.reference.playing
-            state.deferredReload = false
+        playing = state.reference.playing
+        if playing and not sample.isPlaying and not sample.playWhenReady
             return
         end if
         target = referenceAt(state.reference, ctx.serverNow)
         drift = target - localPosition(ctx)
-        if decide(drift, true, sample, target) = "none"
+        if decide(drift, playing, sample, target) = "none"
             state.deferredReload = false
             if Abs(drift) <= DEADBAND
                 settleReloads(state.budget)
             end if
-        else if seekOrReload(state, ctx, target, true, effects)
+        else if seekOrReload(state, ctx, target, playing, effects)
             state.deferredReload = false
         end if
     end sub

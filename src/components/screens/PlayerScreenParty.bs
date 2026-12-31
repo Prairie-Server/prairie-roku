@@ -17,6 +17,7 @@ sub onPartyMode()
     m.partyPrimed = false
     m.partySeekPending = false
     m.partySeekAt = 0#
+    m.partyQueuedSeek = -1.0
     m.partySampledAt = Prairie.PartyClock.nowMs()
     m.video.notificationInterval = 0.25
     m.video.seekMode = "accurate"
@@ -62,6 +63,17 @@ sub onPartyVideoState(state as string)
         end if
     end if
     m.top.isPaused = not m.partyWantsPlaying
+    if state = "playing" or state = "paused"
+        applyQueuedPartySeek()
+    end if
+end sub
+
+' The room moved while a new stream was opening.
+sub applyQueuedPartySeek()
+    if m.partyQueuedSeek < 0 or m.reanchoring or m.switching
+        return
+    end if
+    partySeek(m.partyQueuedSeek)
 end sub
 
 sub endPartySeek()
@@ -141,8 +153,10 @@ end function
 ' The room moved to seconds.
 sub partySeek(seconds as float)
     if m.reanchoring or m.switching
+        m.partyQueuedSeek = seconds
         return
     end if
+    m.partyQueuedSeek = -1.0
     if m.ended
         ' A finished Video node must start again before it can seek.
         m.ended = false
