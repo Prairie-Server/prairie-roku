@@ -175,7 +175,18 @@ namespace Prairie.WatchParty
                 })
             end if
         end for
-        out.SortBy("sortKey")
+        for i = 1 to out.Count() - 1
+            item = out[i]
+            j = i - 1
+            while j >= 0
+                if out[j].sortKey <= item.sortKey
+                    exit while
+                end if
+                out[j + 1] = out[j]
+                j -= 1
+            end while
+            out[j + 1] = item
+        end for
         return out
     end function
 

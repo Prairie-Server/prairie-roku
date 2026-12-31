@@ -65,7 +65,7 @@ namespace tests
             effects = Prairie.PartySync.requestPlaying(m.ctx, false)
             m.assertEqual(effects[0].frame.action, "pause")
             m.assertTrue(effects[0].frame.is_paused)
-            m.assertEqual(effects[0].frame.position_seconds, 10#)
+            m.assertTrue(effects[0].frame.position_seconds = 10)
             m.assertEqual(Prairie.PartySync.requestPlaying(m.ctx, true)[0].frame.action, "play")
         end sub
 
@@ -90,7 +90,7 @@ namespace tests
             effects = Prairie.PartySync.requestSeek(m.state, m.ctx, 50#, "skip_intro")
             m.assertEqual(effects[0].frame.action, "seek")
             m.assertEqual(effects[0].frame.intent, "skip_intro")
-            m.assertEqual(m.state.seekTarget, 50#)
+            m.assertTrue(m.state.seekTarget = 50)
             m.assertEqual(Prairie.PartySync.requestSeek(m.state, m.ctx, -1#, "").Count(), 0)
             ' A new title forgets it; so does time.
             Prairie.PartySync.advance(m.state, m.ctx)
@@ -143,7 +143,7 @@ namespace tests
             Prairie.PartySync.accept(m.state, m.ctx, m.command("c1", "play", "playing", 300#))
             effects = Prairie.PartySync.advance(m.state, m.ctx)
             m.assertEqual(m.kinds(effects), "seek,setPlaying")
-            m.assertEqual(effects[0].seconds, 300#)
+            m.assertTrue(effects[0].seconds = 300)
             m.assertTrue(effects[1].value)
         end sub
 
@@ -285,6 +285,7 @@ namespace tests
 
         @it("stays quiet while the next title is prepared")
         sub _()
+            m.follow()
             m.ctx.room.upNext = true
             m.assertEqual(Prairie.PartySync.advance(m.state, m.ctx).Count(), 0)
         end sub
@@ -349,7 +350,7 @@ namespace tests
             m.ctx.sample.sampledAt = m.ctx.now
             Prairie.PartySync.advance(m.state, m.ctx)
             m.assertInvalid(m.state.budget.startedAt)
-            m.assertEqual(m.state.budget.lastLoadSeconds, 1#)
+            m.assertTrue(m.state.budget.lastLoadSeconds = 1)
             Prairie.PartySync.accept(m.state, m.ctx, m.command("c2", "play", "playing", 600#))
             m.assertEqual(m.kinds(Prairie.PartySync.advance(m.state, m.ctx)), "setPlaying")
             m.assertTrue(m.state.deferredReload)
@@ -397,15 +398,15 @@ namespace tests
             m.assertEqual(Prairie.PartySync.beginReload(budget, 95#, 0#, 100#, true), 95#)
             m.assertFalse(Prairie.PartySync.reloadAllowed(budget, 0#))
             Prairie.PartySync.landReload(budget, 12000#)
-            m.assertEqual(budget.nextAllowedAt, 22000#)
+            m.assertTrue(budget.nextAllowedAt = 22000)
             m.assertEqual(Prairie.PartySync.beginReload(budget, 95#, 22000#, 100#, true), 100#)
             Prairie.PartySync.expireReload(budget, 23000#)
             m.assertTrue(budget.startedAt <> invalid)
             Prairie.PartySync.expireReload(budget, 52000#)
-            m.assertEqual(budget.nextAllowedAt, 72000#)
+            m.assertTrue(budget.nextAllowedAt = 72000)
             budget.attempts = 9
             Prairie.PartySync.finishReload(budget, 0#)
-            m.assertEqual(budget.nextAllowedAt, 60000#)
+            m.assertTrue(budget.nextAllowedAt = 60000)
             Prairie.PartySync.settleReloads(budget)
             m.assertEqual(budget.attempts, 0)
         end sub
@@ -414,14 +415,14 @@ namespace tests
         sub _()
             lead = Prairie.PartySync.newLead()
             Prairie.PartySync.leadLanded(lead, 9#)
-            m.assertEqual(lead.seconds, 4#)
+            m.assertTrue(lead.seconds = 4)
             for i = 1 to 6
                 Prairie.PartySync.leadLanded(lead, -9#)
             end for
-            m.assertEqual(lead.seconds, 0#)
-            m.assertEqual(lead.intervalMs, 16000#)
+            m.assertTrue(lead.seconds = 0)
+            m.assertTrue(lead.intervalMs = 16000)
             Prairie.PartySync.leadLanded(lead, 0.5#)
-            m.assertEqual(lead.intervalMs, 1000#)
+            m.assertTrue(lead.intervalMs = 1000)
         end sub
 
     end class

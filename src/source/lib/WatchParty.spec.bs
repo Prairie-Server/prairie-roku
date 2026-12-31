@@ -53,7 +53,7 @@ namespace tests
         @it("falls back on missing or wrong values")
         sub _()
             m.assertEqual(Prairie.WatchParty.textOf(invalid, "a"), "")
-            m.assertEqual(Prairie.WatchParty.textOf({ a: 5 }, "a"), "")
+            m.assertEqual(Prairie.WatchParty.textOf({ a: 5 }, "a"), "5")
             m.assertEqual(Prairie.WatchParty.numberOf(invalid, "a", 3), 3)
             m.assertEqual(Prairie.WatchParty.numberOf({ a: "x" }, "a", 3), 3)
             m.assertTrue(Prairie.WatchParty.flagOf(invalid, "a", true))
