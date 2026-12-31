@@ -1,7 +1,7 @@
 title=Prairie
 subtitle=Prairie media client
 major_version=1
-minor_version=0
+minor_version=1
 build_version=0
 ui_resolutions=fhd
 requires_audiometadata=1

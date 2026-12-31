@@ -4,7 +4,7 @@ AGPL-3.0 client for **Roku** (BrightScript / SceneGraph) that talks to Prairie o
 native `/api/v2` (not Jellyfin-primary). The only `/api/v1` call left is the
 LAN discovery probe (`/api/v1/health`).
 
-**Version 1.0.0** — Prairie Dusk UI: deep slate `#141820`, amber `#e0a84a`.
+**Version 1.1.0** — Prairie Dusk UI: deep slate `#141820`, amber `#e0a84a`.
 
 See [docs/ROADMAP.md](docs/ROADMAP.md) for the 1.0 feature checklist and
 [docs/STORE.md](docs/STORE.md) for sideload / Channel Store notes.
