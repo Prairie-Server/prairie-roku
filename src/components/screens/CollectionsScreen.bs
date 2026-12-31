@@ -15,6 +15,7 @@ sub init()
     m.pageTitle = m.top.findNode("pageTitle")
     m.errorLabel = m.top.findNode("errorLabel")
     m.statusLabel = m.top.findNode("statusLabel")
+    m.loadingIcon = m.top.findNode("loadingIcon")
     m.rails = m.top.findNode("rails")
 
     m.errorLabel.font = prairieFont(21)
@@ -73,9 +74,10 @@ end sub
 
 sub onStatus()
     m.errorLabel.text = m.top.errorText
-    if m.top.busy
+    m.loadingIcon.active = m.top.busy and not hasRows()
+    if m.top.busy and hasRows()
         m.statusLabel.text = "Loading…"
-    else if not hasRows() and m.top.errorText.len() = 0
+    else if not m.top.busy and not hasRows() and m.top.errorText.len() = 0
         m.statusLabel.text = "No collections yet."
     else
         m.statusLabel.text = ""

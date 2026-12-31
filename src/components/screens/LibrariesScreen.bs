@@ -13,6 +13,7 @@ sub init()
     m.pageTitle = m.top.findNode("pageTitle")
     m.errorLabel = m.top.findNode("errorLabel")
     m.statusLabel = m.top.findNode("statusLabel")
+    m.loadingIcon = m.top.findNode("loadingIcon")
     m.libraryList = m.top.findNode("libraryList")
 
     m.errorLabel.font = prairieFont(21)
@@ -145,9 +146,12 @@ sub onStatus()
     loaded = type(m.top.libraries) = "roArray"
     m.errorLabel.text = ""
     m.statusLabel.text = ""
-    if m.top.busy and not loaded
-        m.statusLabel.text = "Loading…"
-    else if not loaded
+    loading = m.top.busy and not loaded
+    m.loadingIcon.active = loading
+    if loading
+        return
+    end if
+    if not loaded
         m.errorLabel.text = m.top.errorText
     else if not hasTiles()
         label = tabLabel(m.top.tabId)

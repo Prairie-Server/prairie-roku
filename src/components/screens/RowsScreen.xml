@@ -41,6 +41,7 @@
         <Label id="lede" text="" translation="[36, 144]" width="1848" color="0x9AA3B2FF" visible="false" />
         <Label id="errorLabel" text="" translation="[36, 144]" width="1848" color="0xE07070FF" />
         <Label id="statusLabel" text="" translation="[0, 520]" width="1920" horizAlign="center" color="0x9AA3B2FF" />
+        <RisingSun id="loadingIcon" translation="[888, 468]" />
 
         <RowList
             id="rails"
