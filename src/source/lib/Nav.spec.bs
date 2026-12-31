@@ -80,10 +80,10 @@ namespace tests
         @describe("profile menu")
         @it("keeps the shared order for the rows Roku has")
         sub _()
-            m.assertEqual(Prairie.Nav.profileMenuLabels().join("|"), "Switch Profile|Settings|Switch Server|Sign Out")
+            m.assertEqual(Prairie.Nav.profileMenuLabels().join("|"), "Switch Profile|Watch Party|Settings|Switch Server|Sign Out")
             m.assertEqual(Prairie.Nav.profileMenuIdAt(0), "switchProfile")
-            m.assertEqual(Prairie.Nav.profileMenuIdAt(3), "signOut")
-            m.assertEqual(Prairie.Nav.profileMenuIdAt(4), "")
+            m.assertEqual(Prairie.Nav.profileMenuIdAt(4), "signOut")
+            m.assertEqual(Prairie.Nav.profileMenuIdAt(5), "")
             m.assertEqual(Prairie.Nav.profileMenuIdAt(-1), "")
         end sub
 

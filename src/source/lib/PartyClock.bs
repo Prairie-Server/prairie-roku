@@ -1,0 +1,113 @@
+namespace Prairie.PartyClock
+
+    ' Time for a Watch Party. Commands carry the server time at which every
+    ' screen acts, so each client estimates how far its own clock is from the
+    ' server's. All times are epoch milliseconds in a double.
+
+    const MAX_ROUND_TRIP_MS = 5000
+    const MAX_SAMPLE_AGE_MS = 600000
+    const MAX_SAMPLES = 8
+
+    ' This device's clock.
+    function nowMs() as double
+        now = CreateObject("roDateTime")
+        return now.AsSeconds() * 1000# + now.GetMilliseconds()
+    end function
+
+    ' An ISO-8601 instant ("2026-01-02T03:04:05.123456Z" or with an offset) as
+    ' epoch milliseconds, or invalid when it is not one.
+    function parseIso(text as dynamic) as dynamic
+        if GetInterface(text, "ifString") = invalid
+            return invalid
+        end if
+        pattern = CreateObject("roRegex", "^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(\.\d+)?(Z|([+-])(\d\d):(\d\d))$", "i")
+        parts = pattern.Match(text)
+        if parts.Count() < 4
+            return invalid
+        end if
+        instant = CreateObject("roDateTime")
+        instant.FromISO8601String(parts[1])
+        ms = instant.AsSeconds() * 1000#
+        if Len(parts[2]) > 1
+            digits = Left(parts[2].Mid(1) + "000", 3)
+            ms += Val(digits, 10)
+            rest = parts[2].Mid(4)
+            if Len(rest) > 0
+                ms += Val("0." + rest)
+            end if
+        end if
+        if parts.Count() >= 7
+            offsetMs = (Val(parts[5], 10) * 60 + Val(parts[6], 10)) * 60000#
+            if parts[4] = "-"
+                ms += offsetMs
+            else
+                ms -= offsetMs
+            end if
+        end if
+        return ms
+    end function
+
+    ' Epoch milliseconds as ISO-8601 in UTC with milliseconds.
+    function formatIso(ms as double) as string
+        seconds = Int(ms / 1000#)
+        rest = Int(ms - seconds * 1000#)
+        instant = CreateObject("roDateTime")
+        instant.FromSeconds(seconds)
+        fraction = Right("00" + rest.ToStr(), 3)
+        return instant.GetYear().ToStr() + "-" + twoDigits(instant.GetMonth()) + "-" + twoDigits(instant.GetDayOfMonth()) + "T" + twoDigits(instant.GetHours()) + ":" + twoDigits(instant.GetMinutes()) + ":" + twoDigits(instant.GetSeconds()) + "." + fraction + "Z"
+    end function
+
+    function twoDigits(value as integer) as string
+        return Right("0" + value.ToStr(), 2)
+    end function
+
+    ' Adds one ping/pong exchange to the samples (oldest first) and returns
+    ' the samples to keep. Exchanges that cannot be right are dropped.
+    function addSample(samples as object, sentAt as double, serverReceivedAt as double, serverSentAt as double, receivedAt as double) as object
+        hold = serverSentAt - serverReceivedAt
+        roundTrip = (receivedAt - sentAt) - hold
+        if hold < 0 or roundTrip < -2 or roundTrip > MAX_ROUND_TRIP_MS
+            return samples
+        end if
+        if roundTrip < 0
+            roundTrip = 0#
+        end if
+        offset = ((serverReceivedAt - sentAt) + (serverSentAt - receivedAt)) / 2
+        kept = []
+        best = bestSample(samples, receivedAt)
+        ' A sample the round trips cannot explain means a clock was changed.
+        if best = invalid or Abs(offset - best.offset) * 2 <= roundTrip + best.roundTrip + 100
+            kept.Append(samples)
+        end if
+        kept.Push({ offset: offset, roundTrip: roundTrip, at: receivedAt })
+        while kept.Count() > MAX_SAMPLES
+            kept.Shift()
+        end while
+        return kept
+    end function
+
+    ' The sample with the shortest round trip (the newer of equals).
+    function bestSample(samples as object, now as double) as object
+        best = invalid
+        for each sample in samples
+            if now - sample.at <= MAX_SAMPLE_AGE_MS
+                if best = invalid
+                    best = sample
+                else if sample.roundTrip <= best.roundTrip
+                    best = sample
+                end if
+            end if
+        end for
+        return best
+    end function
+
+    ' The server's time now, or invalid while it is not known.
+    function serverNow(samples as object, now as double) as dynamic
+        best = bestSample(samples, now)
+        if best = invalid
+            return invalid
+        end if
+        return now + best.offset
+    end function
+
+end namespace

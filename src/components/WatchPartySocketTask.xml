@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<component name="WatchPartySocketTask" extends="Task">
+    <interface>
+        <!-- { url, protocols }: set before control = "RUN". One task per try. -->
+        <field id="connectRequest" type="assocarray" />
+        <!-- alwaysNotify: the same frame twice in a row must go out twice. -->
+        <field id="outgoing" type="string" value="" alwaysNotify="true" />
+        <field id="closeRequested" type="boolean" value="false" alwaysNotify="true" />
+        <!-- { kind: "open" | "text" | "closed", text, receivedAt }. -->
+        <field id="event" type="assocarray" alwaysNotify="true" />
+    </interface>
+    <script type="text/brightscript" uri="WatchPartySocketTask.bs" />
+</component>

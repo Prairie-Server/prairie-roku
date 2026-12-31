@@ -93,6 +93,7 @@
                     <PrairieButton id="watchlistButton" icon="bookmark" />
                     <PrairieButton id="watchedButton" icon="ring" />
                     <PrairieButton id="collectionButton" icon="collection-add" visible="false" />
+                <PrairieButton id="partyButton" icon="person" text="Watch Party" visible="false" />
                     <PrairieButton id="rateButton" icon="star" text="Rate" />
                     <PrairieButton id="versionButton" icon="version" text="Version" visible="false" />
                     <PrairieButton id="boxSetButton" icon="box-set" text="Box set" visible="false" />

@@ -154,6 +154,7 @@ sub init()
     end if
 
     initFeatures()
+    initWatchParty()
     if m.session <> invalid and Prairie.Session.hasAccessToken(m.session)
         showHome()
     else if not resumeSavedSession(startupServerUrl())
@@ -1058,6 +1059,7 @@ sub applyAppUpdateResponse(response as object)
 end sub
 
 sub onSettingsSwitchServer()
+    leavePartyForSession()
     showServerList("home")
 end sub
 
@@ -1264,9 +1266,12 @@ sub onProfileMenuButton()
     else if choice = "settings"
         showSettings()
     else if choice = "switchServer"
+        leavePartyForSession()
         showServerList("home")
     else if choice = "signOut"
         onSignOut()
+    else if choice = "watchParty"
+        showWatchParty()
     end if
 end sub
 
@@ -1275,6 +1280,7 @@ sub switchProfile()
     if m.session = invalid
         return
     end if
+    leavePartyForSession()
     username = ""
     if m.session.username <> invalid
         username = m.session.username as string
@@ -1363,6 +1369,7 @@ sub showPlayer(launch as object)
     screen = CreateObject("roSGNode", "PlayerScreen")
     screen.titleText = launch.title
     screen.busy = true
+    preparePartyPlayer(screen, launch)
     if launch.startPosition <> invalid
         screen.startPosition = launch.startPosition
     end if
@@ -1690,7 +1697,8 @@ sub sendPlaybackStart()
         qualityPreference: settings.preferredQuality,
         startPosition: m.playLaunch.startPosition,
         audioTrackIndex: launchAudioIndex(),
-        installationId: m.playbackInstallationId
+        installationId: m.playbackInstallationId,
+        allowAlternateVersions: m.playLaunch.party = invalid
     })
     requestBody = ParseJson(body)
     if requestBody <> invalid and requestBody.playback_attempt_id <> invalid
@@ -2206,6 +2214,7 @@ sub startSignOut(removeServer as boolean)
     if m.signOutTask <> invalid or m.session = invalid
         return
     end if
+    leavePartyForSession()
     m.signOutTarget = {
         serverUrl: m.session.serverUrl as string,
         accessToken: m.session.accessToken,
@@ -2781,6 +2790,10 @@ sub onPlayerExit()
     reportPlayerProgress(true)
     stopPlaybackSessionAsync()
     m.playbackSession = invalid
+    if m.playLaunch <> invalid and m.playLaunch.party <> invalid
+        leavePartyPlayer()
+        return
+    end if
     savedBack = m.detailBackRoute
     contentId = Prairie.DetailChain.afterPlayer(m.detailContentId, m.detailItem, m.playLaunch)
     if contentId <> m.detailContentId and savedBack = "series" and m.episodeOrigin <> invalid

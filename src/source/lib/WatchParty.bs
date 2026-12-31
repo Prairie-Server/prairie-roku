@@ -1,0 +1,778 @@
+import "pkg:/source/lib/PartyClock.bs"
+
+namespace Prairie.WatchParty
+
+    ' Watch Party (the server's "watch together" API): what its replies mean,
+    ' who may do what, and what the screens say.
+
+    const BASE = "/api/v2/watch-together"
+    const CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+    const CODE_LENGTH = 8
+    const ROOM_PROTOCOL = "prairie.room.v2"
+    ' roWebSocket arrived in this Roku OS version.
+    const MIN_OS_MAJOR = 16
+
+    ' --- Reading replies. Fields can be missing, null or of another type.
+
+    function textOf(source as dynamic, key as string) as string
+        if GetInterface(source, "ifAssociativeArray") = invalid
+            return ""
+        end if
+        value = source[key]
+        if GetInterface(value, "ifString") <> invalid
+            return value
+        end if
+        if isNumber(value)
+            ' Ids are strings over HTTP and numbers on the socket.
+            return FormatJson(value)
+        end if
+        return ""
+    end function
+
+    function isNumber(value as dynamic) as boolean
+        if GetInterface(value, "ifInt") <> invalid or GetInterface(value, "ifLongInt") <> invalid
+            return true
+        end if
+        return GetInterface(value, "ifFloat") <> invalid or GetInterface(value, "ifDouble") <> invalid
+    end function
+
+    function numberOf(source as dynamic, key as string, fallback as double) as double
+        if GetInterface(source, "ifAssociativeArray") = invalid
+            return fallback
+        end if
+        value = source[key]
+        if isNumber(value)
+            return value
+        end if
+        if GetInterface(value, "ifString") <> invalid and CreateObject("roRegex", "^-?\d+(\.\d+)?$", "").IsMatch(value)
+            return Val(value)
+        end if
+        return fallback
+    end function
+
+    function flagOf(source as dynamic, key as string, fallback as boolean) as boolean
+        if GetInterface(source, "ifAssociativeArray") = invalid
+            return fallback
+        end if
+        value = source[key]
+        if GetInterface(value, "ifBoolean") <> invalid
+            return value
+        end if
+        return fallback
+    end function
+
+    function listOf(source as dynamic, key as string) as object
+        if GetInterface(source, "ifAssociativeArray") = invalid or GetInterface(source[key], "ifArray") = invalid
+            return []
+        end if
+        return source[key]
+    end function
+
+    function oneOf(value as string, allowed as object) as string
+        for each option in allowed
+            if value = option
+                return value
+            end if
+        end for
+        return "unknown"
+    end function
+
+    ' A room, or invalid without an id.
+    function parseRoom(raw as dynamic) as dynamic
+        roomId = textOf(raw, "room_id")
+        if roomId = ""
+            return invalid
+        end if
+        members = []
+        me = invalid
+        for each entry in listOf(raw, "members")
+            member = parseMember(entry)
+            members.push(member)
+            if member.isSelf
+                me = member
+            end if
+        end for
+        room = {
+            roomId: roomId,
+            phase: oneOf(textOf(raw, "phase"), ["lobby", "playing", "ended"]),
+            playbackState: oneOf(textOf(raw, "playback_state"), ["idle", "waiting", "paused", "playing"]),
+            selectionMode: oneOf(textOf(raw, "selection_mode"), ["host_pick", "vote"]),
+            selectionRevision: Int(numberOf(raw, "selection_revision", 0)),
+            contentId: textOf(raw, "selected_content_id"),
+            fileId: Int(numberOf(raw, "selected_file_id", 0)),
+            code: normalizeCode(textOf(raw, "code")),
+            guestPolicy: oneOf(textOf(raw, "guest_control_policy"), ["host_only", "guest_play_pause"]),
+            isPaused: flagOf(raw, "is_paused", true),
+            anchorPosition: numberOf(raw, "anchor_position_seconds", 0),
+            generation: Int(numberOf(raw, "generation", 0)),
+            memberCount: Int(numberOf(raw, "member_count", members.count())),
+            hostConnected: flagOf(raw, "host_connected", true),
+            role: oneOf(textOf(raw, "self_role"), ["host", "guest"]),
+            attachedSessionId: textOf(raw, "attached_session_id"),
+            invitePath: textOf(raw, "invite_path"),
+            preparationPending: flagOf(raw, "preparation_pending", false),
+            upNext: GetInterface(raw["up_next"], "ifAssociativeArray") <> invalid,
+            canManage: flagOf(raw, "self_can_manage_room", false),
+            members: members,
+            me: me
+        }
+        room.isHost = room.role = "host" and room.canManage
+        transport = flagOf(raw, "self_can_control_transport", false)
+        steerable = room.phase = "playing" and not room.upNext
+        room.mayPlayPause = steerable and transport
+        room.maySeek = steerable and flagOf(raw, "self_can_seek", room.role = "host" and transport)
+        room.selfReady = me <> invalid and me.isReady
+        room.selfCatchingUp = false
+        if room.phase = "playing" and (room.playbackState = "playing" or room.playbackState = "paused")
+            buffering = me <> invalid and me.isBuffering
+            room.selfCatchingUp = buffering or flagOf(raw, "self_ignore_wait", false)
+        end if
+        return room
+    end function
+
+    function parseMember(raw as dynamic) as object
+        name = textOf(raw, "display_name").Trim()
+        if name = ""
+            name = "Guest"
+        end if
+        return {
+            userId: textOf(raw, "user_id"),
+            profileId: textOf(raw, "profile_id"),
+            name: name,
+            isHost: flagOf(raw, "is_host", false),
+            isSelf: flagOf(raw, "is_self", false),
+            connected: flagOf(raw, "connected", false),
+            lobbyReady: flagOf(raw, "lobby_ready", false),
+            isReady: flagOf(raw, "is_ready", false),
+            isBuffering: flagOf(raw, "is_buffering", false),
+            isSyncing: flagOf(raw, "is_syncing", false)
+        }
+    end function
+
+    ' The room's suggestions from a list, most votes first, then oldest.
+    function parseSuggestions(list as object, roomId as string) as object
+        out = []
+        for each raw in list
+            id = textOf(raw, "id")
+            owner = textOf(raw, "room_id")
+            if id <> "" and (owner = "" or owner = roomId)
+                title = textOf(raw, "title").Trim()
+                if title = ""
+                    title = "Untitled"
+                end if
+                votes = Int(numberOf(raw, "vote_count", 0))
+                created = textOf(raw, "created_at")
+                out.push({
+                    id: id,
+                    contentId: textOf(raw, "content_id"),
+                    title: title,
+                    subtitle: textOf(raw, "subtitle").Trim(),
+                    userId: textOf(raw, "suggester_user_id"),
+                    profileId: textOf(raw, "suggester_profile_id"),
+                    votes: votes,
+                    votedByMe: flagOf(raw, "voted_by_me", false),
+                    sortKey: Right("0000000" + (9999999 - votes).ToStr(), 7) + "|" + created + "|" + id
+                })
+            end if
+        end for
+        for i = 1 to out.Count() - 1
+            item = out[i]
+            j = i - 1
+            while j >= 0
+                if out[j].sortKey <= item.sortKey
+                    exit while
+                end if
+                out[j + 1] = out[j]
+                j -= 1
+            end while
+            out[j + 1] = item
+        end for
+        return out
+    end function
+
+    ' A transport command, or invalid when it cannot be carried out.
+    function parseCommand(raw as dynamic) as dynamic
+        action = oneOf(textOf(raw, "action"), ["play", "pause", "seek"])
+        playbackState = oneOf(textOf(raw, "playback_state"), ["idle", "waiting", "paused", "playing"])
+        position = numberOf(raw, "position_seconds", -1)
+        executeAt = Prairie.PartyClock.parseIso(textOf(raw, "execute_at"))
+        if action = "unknown" or playbackState = "unknown" or position < 0 or executeAt = invalid
+            return invalid
+        end if
+        return {
+            commandId: textOf(raw, "command_id"),
+            sessionId: textOf(raw, "session_id"),
+            selectionRevision: Int(numberOf(raw, "selection_revision", 0)),
+            action: action,
+            playbackState: playbackState,
+            position: position,
+            executeAt: executeAt
+        }
+    end function
+
+    ' --- Availability.
+
+    function noCapabilities(reason as string) as object
+        return {
+            usable: false,
+            reason: reason,
+            stagedSelection: false,
+            lobbyReady: false,
+            modeSwitch: false,
+            hostOverride: false,
+            stopPlayback: false
+        }
+    end function
+
+    function unsupportedText() as string
+        return "This server doesn't support Watch Party."
+    end function
+
+    function notAllowedText() as string
+        return "This profile isn't allowed to use Watch Party."
+    end function
+
+    function oldRokuText() as string
+        return "Watch Party needs Roku OS 16 or newer. Check for an update in the Roku's Settings > System > System update."
+    end function
+
+    function osSupported(osMajor as dynamic) as boolean
+        if isNumber(osMajor)
+            return osMajor >= MIN_OS_MAJOR
+        end if
+        return GetInterface(osMajor, "ifString") <> invalid and Val(osMajor, 10) >= MIN_OS_MAJOR
+    end function
+
+    ' What this profile can do here, from the room and playback capability
+    ' replies.
+    function parseCapabilities(roomCaps as dynamic, playbackCaps as dynamic) as object
+        supported = textOf(roomCaps, "state") = "available" and textOf(roomCaps, "socket_protocol") = ROOM_PROTOCOL
+        if not supported or not flagOf(roomCaps, "connection_replaced", false)
+            return noCapabilities(unsupportedText())
+        end if
+        if not flagOf(roomCaps, "allowed", false)
+            return noCapabilities(notAllowedText())
+        end if
+        if textOf(playbackCaps, "state") <> "available"
+            return noCapabilities(unsupportedText())
+        end if
+        if not flagOf(playbackCaps, "allowed", false)
+            return noCapabilities(notAllowedText())
+        end if
+        found = 0
+        for each feature in listOf(playbackCaps, "features")
+            if feature = "watch_party_coordinator_v1" or feature = "fixed_media_file_v1"
+                found++
+            end if
+        end for
+        if found < 2
+            return noCapabilities(unsupportedText())
+        end if
+        return {
+            usable: true,
+            reason: "",
+            stagedSelection: flagOf(roomCaps, "staged_selection", false),
+            lobbyReady: flagOf(roomCaps, "lobby_ready", false),
+            modeSwitch: flagOf(roomCaps, "selection_mode_switch", false),
+            hostOverride: flagOf(roomCaps, "vote_host_override", false),
+            stopPlayback: flagOf(roomCaps, "stop_playback", false)
+        }
+    end function
+
+    ' --- Party codes and invites.
+
+    function normalizeCode(text as string) as string
+        code = CreateObject("roRegex", "[\s-]+", "").ReplaceAll(text, "")
+        return UCase(code.toStr())
+    end function
+
+    function isCode(text as string) as boolean
+        code = normalizeCode(text)
+        if Len(code) <> CODE_LENGTH
+            return false
+        end if
+        for each letter in code.Split("")
+            if Instr(1, CODE_ALPHABET, letter) = 0
+                return false
+            end if
+        end for
+        return true
+    end function
+
+    function formatCode(code as string) as string
+        if Len(code) <> CODE_LENGTH
+            return code
+        end if
+        return Left(code, 4) + " " + code.Mid(4)
+    end function
+
+    ' The page a phone opens to join, or "" when the server gave none.
+    function inviteUrl(serverUrl as string, invitePath as string) as string
+        prefix = "/rooms/join?"
+        if serverUrl = "" or Left(invitePath, Len(prefix)) <> prefix
+            return ""
+        end if
+        return CreateObject("roRegex", "/+$", "").ReplaceAll(serverUrl, "") + invitePath
+    end function
+
+    ' --- Who may do what. `caps` as parseCapabilities returns it.
+
+    function confirmedLobby(room as object) as boolean
+        return room.phase = "lobby" and not room.preparationPending
+    end function
+
+    function activeRoom(room as object) as boolean
+        return room.phase = "lobby" or room.phase = "playing"
+    end function
+
+    function rules(room as object, caps as object, votesKnown as boolean, busy as boolean) as object
+        free = not busy
+        lobby = confirmedLobby(room)
+        host = room.isHost
+        vote = room.selectionMode = "vote"
+        return {
+            canStage: free and host and lobby and room.selectionMode = "host_pick" and caps.stagedSelection,
+            canStart: free and host and lobby and room.contentId <> "" and caps.stagedSelection,
+            canStop: free and host and room.phase = "playing" and caps.stopPlayback,
+            canSwitchMode: free and host and lobby and caps.modeSwitch,
+            canSetPolicy: free and host and activeRoom(room),
+            canReady: room.role = "guest" and room.phase = "lobby" and caps.lobbyReady,
+            canSuggest: free and room.role <> "unknown" and activeRoom(room),
+            canVote: free and vote and activeRoom(room) and votesKnown,
+            canPromote: free and host and lobby and vote and caps.hostOverride,
+            canEnd: host
+        }
+    end function
+
+    function canRemove(room as object, suggestion as object) as boolean
+        if room.isHost
+            return true
+        end if
+        if room.me = invalid or room.me.userId = ""
+            return false
+        end if
+        return room.me.userId = suggestion.userId and room.me.profileId = suggestion.profileId
+    end function
+
+    ' --- What the screens say.
+
+    ' The detail page's button, or "" for none. `room` is invalid outside a
+    ' party.
+    function detailLabel(caps as dynamic, room as dynamic) as string
+        if caps = invalid or not caps.usable
+            return ""
+        end if
+        if room = invalid
+            if caps.stagedSelection
+                return "Watch Party"
+            end if
+            return ""
+        end if
+        can = rules(room, caps, true, false)
+        if can.canStage
+            return "Add to party"
+        end if
+        if can.canSuggest
+            return "Suggest to party"
+        end if
+        return ""
+    end function
+
+    ' `status` 0 = the server was not reached.
+    function errorText(status as integer, code as string) as string
+        if code = "room_ended" or code = "no_active_room"
+            return "This party has ended."
+        end if
+        if code = "profile_verification_required"
+            return "Unlock this profile again to use Watch Party."
+        end if
+        if status = 0
+            return "Couldn't reach the server. Try again."
+        end if
+        texts = {
+            "401": "Sign in again to use Watch Party.",
+            "403": "You can't do that in this party.",
+            "404": "No party found. Check the code.",
+            "409": "The party changed. Try again.",
+            "422": "This title can't be played in a party.",
+            "429": "Too many tries. Wait a moment.",
+            "503": "Watch Party is not available right now."
+        }
+        text = texts[status.ToStr()]
+        if text = invalid
+            return "Something went wrong. Try again."
+        end if
+        return text
+    end function
+
+    function endText(reason as string, wasHost as boolean) as string
+        if reason = "hostLeft"
+            if wasHost
+                return "The party has ended."
+            end if
+            return "The host left, so the party has ended."
+        end if
+        if reason = "connectionReplaced"
+            return "You joined this party on another device."
+        end if
+        if reason = "connectionLost"
+            return "Lost the connection to the party."
+        end if
+        if reason = "unauthorized"
+            return "You no longer have access to this party."
+        end if
+        return "The party has ended."
+    end function
+
+    function canRejoin(reason as string, code as string) as boolean
+        return code <> "" and (reason = "connectionReplaced" or reason = "connectionLost")
+    end function
+
+    ' "Ana", "Ana and Ben", "Ana, Ben, and Cy", "Ana, Ben, and 2 others".
+    function joinNames(names as object) as string
+        count = names.count()
+        if count = 0
+            return ""
+        end if
+        if count = 1
+            return names[0]
+        end if
+        if count = 2
+            return names[0] + " and " + names[1]
+        end if
+        if count = 3
+            return names[0] + ", " + names[1] + ", and " + names[2]
+        end if
+        return names[0] + ", " + names[1] + ", and " + (count - 2).ToStr() + " others"
+    end function
+
+    ' The player's status while the room waits for someone, or "".
+    function waitingText(room as dynamic) as string
+        if room = invalid or room.phase <> "playing" or room.playbackState <> "waiting"
+            return ""
+        end if
+        names = []
+        for each member in room.members
+            if member.connected and member.isSyncing and not member.isSelf
+                names.push(member.name)
+            end if
+        end for
+        if names.count() = 0
+            return "Waiting for the party…"
+        end if
+        return "Waiting for " + joinNames(names) + "…"
+    end function
+
+    function peopleText(count as integer) as string
+        if count = 1
+            return "1 person here"
+        end if
+        return count.ToStr() + " people here"
+    end function
+
+    function votesText(count as integer) as string
+        if count = 1
+            return "1 vote"
+        end if
+        return count.ToStr() + " votes"
+    end function
+
+    ' A member's row: the name and what they are doing.
+    function memberText(member as object, room as object) as string
+        text = member.name
+        if member.isSelf
+            text += " (you)"
+        end if
+        status = ""
+        if not member.connected
+            status = "Away"
+        else if room.phase = "playing" and member.isSyncing
+            status = "Catching up"
+        else if member.isHost
+            status = "Host"
+        else if room.phase = "lobby" and member.lobbyReady
+            status = "Ready"
+        end if
+        if status = ""
+            return text
+        end if
+        return text + " · " + status
+    end function
+
+    ' Shown when nothing is picked yet.
+    function emptyText(room as object) as string
+        if room.selectionMode = "vote"
+            return "Nothing picked yet. Suggest a title, or vote for one below."
+        end if
+        if room.isHost
+            return "Nothing picked yet. Browse to a title and choose " + Chr(34) + "Add to party" + Chr(34) + "."
+        end if
+        return "Waiting for the host to pick something."
+    end function
+
+    ' "Ana paused", or "" for an action not worth a notice.
+    function activityText(name as string, action as string) as string
+        who = name.Trim()
+        if who = ""
+            who = "Someone"
+        end if
+        if action = "play"
+            return who + " pressed play"
+        end if
+        if action = "pause"
+            return who + " paused"
+        end if
+        if action = "seek"
+            return who + " moved to another point"
+        end if
+        return ""
+    end function
+
+    ' --- The room access token.
+
+    ' When a token (a JWT) expires in epoch ms, or invalid when it does not say.
+    function tokenExpiry(token as string) as dynamic
+        parts = token.Split(".")
+        if parts.count() <> 3
+            return invalid
+        end if
+        payload = parts[1].Replace("-", "+").Replace("_", "/")
+        while Len(payload) mod 4 <> 0
+            payload += "="
+        end while
+        bytes = CreateObject("roByteArray")
+        bytes.FromBase64String(payload)
+        json = bytes.ToAsciiString()
+        if Left(json, 1) <> "{"
+            return invalid
+        end if
+        seconds = numberOf(ParseJson(json), "exp", 0)
+        if seconds <= 0
+            return invalid
+        end if
+        return seconds * 1000#
+    end function
+
+    ' --- Requests.
+
+    function roomPath(roomId as string, rest = "" as string) as string
+        return BASE + "/rooms/" + roomId.encodeUriComponent() + rest
+    end function
+
+    function socketUrl(serverUrl as string, roomId as string) as string
+        url = CreateObject("roRegex", "/+$", "").ReplaceAll(serverUrl, "")
+        secure = LCase(Left(url, 8)) = "https://"
+        host = CreateObject("roRegex", "^https?://", "i").Replace(url, "")
+        scheme = "ws://"
+        if secure
+            scheme = "wss://"
+        end if
+        return scheme + host + roomPath(roomId, "/ws")
+    end function
+
+    function socketProtocols(ticket as string) as string
+        return ROOM_PROTOCOL + ",prairie.ticket." + ticket
+    end function
+
+    ' What the viewer asked for as a request: {method, path, body, token}.
+    ' `token` says whether it needs the room access token. Invalid for an
+    ' unknown action.
+    function actionRequest(action as object, roomId as string) as dynamic
+        kind = action.kind
+        if kind = "create"
+            return sent("POST", BASE + "/rooms", { room_id: roomId, selection_mode: "host_pick" }, false)
+        end if
+        if kind = "join"
+            return sent("POST", BASE + "/join", { code: normalizeCode(action.code) }, false)
+        end if
+        if kind = "end"
+            return sent("DELETE", roomPath(roomId), invalid, false)
+        end if
+        if kind = "stage"
+            body = { content_id: action.contentId }
+            if action.fileId <> invalid and action.fileId > 0
+                body.file_id = action.fileId.ToStr()
+            end if
+            return sent("PUT", roomPath(roomId, "/staged-selection"), body, false)
+        end if
+        if kind = "start" or kind = "stop"
+            return sent("POST", roomPath(roomId, "/playback/" + kind), {}, false)
+        end if
+        if kind = "mode"
+            return sent("PATCH", roomPath(roomId, "/selection-mode"), { selection_mode: action.value }, false)
+        end if
+        if kind = "policy"
+            return sent("PATCH", roomPath(roomId, "/policy"), { guest_control_policy: action.value }, false)
+        end if
+        if kind = "suggest"
+            body = {
+                suggestion_id: action.suggestionId,
+                content_id: action.contentId,
+                content_type: action.contentType,
+                title: action.title
+            }
+            return sent("POST", roomPath(roomId, "/suggestions"), body, true)
+        end if
+        if kind = "promote"
+            return sent("POST", roomPath(roomId, "/suggestions/promote"), { suggestion_id: action.suggestionId }, true)
+        end if
+        suggestion = roomPath(roomId, "/suggestions/") + action.suggestionId.encodeUriComponent()
+        if kind = "remove"
+            return sent("DELETE", suggestion, invalid, true)
+        end if
+        if kind = "vote"
+            return sent("POST", suggestion + "/vote", {}, true)
+        end if
+        if kind = "unvote"
+            return sent("DELETE", suggestion + "/vote", invalid, true)
+        end if
+        return invalid
+    end function
+
+    ' The body is JSON text, or "" for none. Its keys keep their case.
+    function sent(method as string, path as string, body as dynamic, token as boolean) as object
+        text = ""
+        if body <> invalid
+            text = FormatJson(body)
+        end if
+        return { method: method, path: path, body: text, token: token }
+    end function
+
+    ' "The Wire · S1 E2" for an episode, the year for a film.
+    function titleSubtitle(item as object) as string
+        parts = []
+        series = textOf(item, "series_title")
+        if series <> ""
+            parts.push(series)
+        end if
+        episode = Int(numberOf(item, "episode_number", 0))
+        if episode > 0
+            parts.push("S" + Int(numberOf(item, "season_number", 0)).ToStr() + " E" + episode.ToStr())
+        end if
+        year = Int(numberOf(item, "year", 0))
+        if parts.count() = 0 and year > 0
+            parts.push(year.ToStr())
+        end if
+        return parts.join(" · ")
+    end function
+
+    ' What the lobby screen draws for a room. `state` is a PartyRoom state,
+    ' `busy` the kind of the request on its way, or "".
+    function roomView(state as object, caps as object, busy as string) as object
+        room = state.room
+        can = rules(room, caps, state.votesKnown, false)
+        members = []
+        for each member in room.members
+            members.push(memberText(member, room))
+        end for
+        notes = []
+        if not state.connected
+            notes.push("Reconnecting to the party…")
+        else if not room.hostConnected and not room.isHost
+            notes.push("The host is away. The party ends in two minutes unless they return.")
+        end if
+        heading = "Up next"
+        if room.phase = "playing"
+            heading = "Now playing"
+        end if
+        hostNote = ""
+        if room.isHost
+            hostNote = "If you leave without ending it, the party ends after two minutes unless you rejoin."
+        end if
+        suggestions = []
+        for each suggestion in state.suggestions
+            suggestions.push(suggestionView(room, can, suggestion))
+        end for
+        return {
+            code: formatCode(room.code),
+            people: peopleText(room.memberCount),
+            members: members,
+            notes: notes,
+            heading: heading,
+            emptyText: emptyText(room),
+            hostNote: hostNote,
+            buttons: roomButtons(room, can, busy),
+            suggestions: suggestions
+        }
+    end function
+
+    function roomButtons(room as object, can as object, busy as string) as object
+        buttons = []
+        if room.phase = "playing" and room.contentId <> ""
+            buttons.push(roomButton("return", "Return to the video", "play", { kind: "return" }))
+        end if
+        if can.canStart
+            label = "Start for everyone"
+            if busy = "start"
+                label = "Working…"
+            end if
+            buttons.push(roomButton("start", label, "play", { kind: "start" }))
+        end if
+        if can.canReady
+            ready = room.me <> invalid and room.me.lobbyReady
+            label = "I'm ready"
+            icon = "circle"
+            if ready
+                label = "You're ready"
+                icon = "check"
+            end if
+            buttons.push(roomButton("ready", label, icon, { kind: "ready", value: not ready }))
+        end if
+        if can.canStop
+            buttons.push(roomButton("stop", "Stop for everyone", "pause", { kind: "stop" }))
+        end if
+        buttons.push(roomButton("browse", "Browse for a title", "search", { kind: "browse" }))
+        if can.canSwitchMode
+            if room.selectionMode = "vote"
+                buttons.push(roomButton("mode", "Picking: vote", "star", { kind: "mode", value: "host_pick" }))
+            else
+                buttons.push(roomButton("mode", "Picking: host", "person", { kind: "mode", value: "vote" }))
+            end if
+        end if
+        if can.canSetPolicy
+            if room.guestPolicy = "guest_play_pause"
+                buttons.push(roomButton("policy", "Guests can pause: on", "lock", { kind: "policy", value: "host_only" }))
+            else
+                buttons.push(roomButton("policy", "Guests can pause: off", "lock", { kind: "policy", value: "guest_play_pause" }))
+            end if
+        end if
+        buttons.push(roomButton("leave", "Leave", "arrow-left", { kind: "leave" }))
+        if can.canEnd
+            buttons.push(roomButton("end", "End party", "remove", { kind: "end" }))
+        end if
+        return buttons
+    end function
+
+    function roomButton(id as string, label as string, icon as string, action as object) as object
+        return { id: id, label: label, icon: icon, action: action }
+    end function
+
+    ' A suggestion's row and what may be done with it.
+    function suggestionView(room as object, can as object, suggestion as object) as object
+        label = suggestion.title
+        if label.len() > 34
+            label = label.left(33).trim() + "…"
+        end if
+        if room.selectionMode = "vote"
+            label += " · " + votesText(suggestion.votes)
+        end if
+        actions = []
+        if can.canVote
+            if suggestion.votedByMe
+                actions.push({ label: "Remove vote", action: { kind: "unvote", suggestionId: suggestion.id } })
+            else
+                actions.push({ label: "Vote", action: { kind: "vote", suggestionId: suggestion.id } })
+            end if
+        end if
+        if can.canPromote
+            actions.push({ label: "Pick this", action: { kind: "promote", suggestionId: suggestion.id } })
+        else if can.canStage
+            actions.push({ label: "Pick this", action: { kind: "stage", contentId: suggestion.contentId, fileId: 0 } })
+        end if
+        if canRemove(room, suggestion)
+            actions.push({ label: "Remove", action: { kind: "remove", suggestionId: suggestion.id } })
+        end if
+        return { id: suggestion.id, title: suggestion.title, label: label, voted: suggestion.votedByMe, actions: actions }
+    end function
+
+end namespace

@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!--
+  Watch Party: host or join a party, and its lobby. MainScene owns the party
+  and hands this screen plain data in `view`; the screen reports what was
+  chosen in `partyAction`. In a room it has three columns: the code, QR code
+  and people; what is up next and the buttons; the suggestions.
+-->
+<component name="WatchPartyScreen" extends="Group">
+    <interface>
+        <field id="view" type="assocarray" onChange="onView" />
+        <field id="partyAction" type="assocarray" alwaysNotify="true" />
+        <field id="backRequested" type="boolean" value="false" alwaysNotify="true" />
+        <function name="focusDefault" />
+    </interface>
+    <script type="text/brightscript" uri="WatchPartyScreen.bs" />
+    <script type="text/brightscript" uri="pkg:/components/Fonts.bs" />
+    <script type="text/brightscript" uri="pkg:/components/KeyboardInput.bs" />
+    <children>
+        <Poster id="backdrop" uri="pkg:/images/ui/page-bg.png" width="1920" height="1080" />
+
+        <PrairieButton id="backButton" translation="[54, 36]" text="Back" icon="arrow-left" compact="true" />
+        <Label id="title" text="Watch Party" translation="[200, 36]" height="57" vertAlign="center" color="0xF3EFE6FF" />
+
+        <Label id="message" translation="[460, 300]" width="1000" horizAlign="center" wrap="true" color="0xF3EFE6FF" />
+        <PrairieTextField id="codeField" translation="[660, 420]" width="600" hintText="Party code" maxTextLength="12" visible="false" />
+        <Label id="alert" translation="[660, 130]" width="1206" wrap="true" color="0xE07070FF" />
+
+        <Group id="room" visible="false">
+            <Label id="codeHeading" text="Party code" translation="[54, 130]" color="0x9AA3B2FF" />
+            <Label id="code" translation="[54, 160]" color="0xE8B04BFF" />
+            <Rectangle id="qrFrame" translation="[54, 232]" width="236" height="236" color="0xFFFFFFFF" visible="false">
+                <PrairieQrCode
+                    id="qr"
+                    translation="[8, 8]"
+                    width="220"
+                    height="220"
+                    loadDisplayMode="scaleToFit"
+                    pixel="5"
+                    border="3"
+                    ecl="MEDIUM"
+                    lightColor="0xFFFFFFFF"
+                    darkColor="0x141820FF"
+                />
+            </Rectangle>
+            <Label id="qrText" text="Scan to join on a phone" translation="[54, 480]" color="0x9AA3B2FF" visible="false" />
+            <Label id="people" translation="[54, 540]" color="0xF3EFE6FF" />
+            <Label id="members" translation="[54, 580]" width="546" wrap="true" maxLines="10" lineSpacing="10" color="0x9AA3B2FF" />
+
+            <Label id="heading" translation="[660, 190]" color="0x9AA3B2FF" />
+            <Poster id="poster" translation="[660, 226]" width="100" height="150" loadDisplayMode="scaleToZoom" visible="false" />
+            <Label id="name" translation="[784, 230]" width="446" wrap="true" maxLines="2" color="0xF3EFE6FF" />
+            <Label id="subtitle" translation="[784, 320]" width="446" color="0x9AA3B2FF" />
+            <Label id="empty" translation="[660, 230]" width="560" wrap="true" color="0x9AA3B2FF" />
+
+            <Label id="suggestionsHeading" text="Suggestions" translation="[1290, 190]" color="0xF3EFE6FF" />
+            <Label id="suggestionsEmpty" text="No suggestions yet." translation="[1290, 236]" width="576" wrap="true" color="0x9AA3B2FF" />
+            <Label id="hostNote" translation="[54, 980]" width="546" wrap="true" color="0x9AA3B2FF" />
+        </Group>
+        <Group id="buttonHost" />
+        <Group id="rowHost" />
+    </children>
+</component>

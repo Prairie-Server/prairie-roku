@@ -83,11 +83,12 @@ namespace Prairie.Nav
     end function
 
     ' Profile menu rows Roku has, in the shared order (Switch Profile,
-    ' History, Settings, Switch Server, Sign Out). Roku has no History or
-    ' Watch Party page, and Watchlist/Favorites are not menu rows.
+    ' History, Watch Party, Settings, Switch Server, Sign Out). Roku has no
+    ' History page, and Watchlist/Favorites are not menu rows.
     function profileMenuEntries() as object
         return [
             { id: "switchProfile", label: "Switch Profile" },
+            { id: "watchParty", label: "Watch Party" },
             { id: "settings", label: "Settings" },
             { id: "switchServer", label: "Switch Server" },
             { id: "signOut", label: "Sign Out" }

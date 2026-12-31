@@ -1,0 +1,285 @@
+import "pkg:/source/lib/PartyClock.bs"
+import "pkg:/source/lib/PartySync.bs"
+import "pkg:/source/lib/WatchParty.bs"
+
+namespace Prairie.PartyRoom
+
+    ' What this device knows about the party it is in, and what each reply and
+    ' socket frame changes. The scene sends the requests and owns the timers.
+    ' Times are epoch milliseconds in a double.
+
+    const MAX_FAILURES = 6
+    const RECONNECT_BUDGET_MS = 150000
+    const STABLE_MS = 30000
+    const RENEW_MARGIN_MS = 360000
+    const RENEW_UNKNOWN_MS = 3600000
+    const RENEW_RETRY_MS = 30000
+    const PING_MS = 15000
+    const FIRST_PING_MS = 2000
+    const FIRST_PINGS = 4
+    const SEEN_ACTIVITY = 64
+
+    function newState() as object
+        return {
+            roomId: "",
+            room: invalid,
+            token: "",
+            renewAt: invalid,
+            suggestions: [],
+            votesKnown: false,
+            suggestionsVersion: 0,
+            connected: false,
+            connection: 0,
+            openedAt: invalid,
+            freshSnapshot: false,
+            snapshots: 0,
+            samples: [],
+            pings: 0,
+            pingAt: invalid,
+            echoedSession: "",
+            failures: 0,
+            lastHealthy: 0#,
+            refusals: 0,
+            seenActivity: [],
+            endReason: "",
+            sync: Prairie.PartySync.newState()
+        }
+    end function
+
+    ' A create, join or room reply. `snapshotsBefore` is state.snapshots when
+    ' the request went out: a snapshot that arrived since is newer than the
+    ' reply. Returns "ok", "ended" or "ignored".
+    function acceptAccess(state as object, reply as dynamic, snapshotsBefore as integer, now as double) as string
+        if GetInterface(reply, "ifAssociativeArray") = invalid
+            return "ignored"
+        end if
+        room = Prairie.WatchParty.parseRoom(reply.room)
+        if room = invalid or (state.roomId <> "" and room.roomId <> state.roomId)
+            return "ignored"
+        end if
+        token = Prairie.WatchParty.textOf(reply, "room_access_token")
+        if token <> ""
+            planRenewal(state, token, now)
+        end if
+        if state.roomId = ""
+            state.roomId = room.roomId
+            state.lastHealthy = now
+        end if
+        if room.phase = "ended"
+            return "ended"
+        end if
+        held = state.room
+        if held <> invalid
+            newer = room.generation > held.generation
+            same = room.generation = held.generation and state.snapshots = snapshotsBefore
+            preparing = room.preparationPending and room.phase = "lobby" and held.phase = "playing"
+            if preparing or not (newer or same)
+                return "ok"
+            end if
+        end if
+        state.room = room
+        return "ok"
+    end function
+
+    ' When to ask for a new token. A reply that repeats the old one is asked
+    ' for again shortly.
+    sub planRenewal(state as object, token as string, now as double)
+        if token = state.token
+            state.renewAt = now + RENEW_RETRY_MS
+            return
+        end if
+        state.token = token
+        expiry = Prairie.WatchParty.tokenExpiry(token)
+        if expiry = invalid
+            state.renewAt = now + RENEW_UNKNOWN_MS
+            return
+        end if
+        ' The expiry is in the server's time, which this device's clock may be
+        ' far from.
+        clock = Prairie.PartyClock.serverNow(state.samples, now)
+        if clock = invalid
+            clock = now
+        end if
+        delay = expiry - RENEW_MARGIN_MS - clock
+        if delay < 1000
+            delay = RENEW_RETRY_MS
+        end if
+        state.renewAt = now + delay
+    end sub
+
+    ' A room snapshot from the socket: "ok", "ended", "ignored", or "broken"
+    ' when it cannot be read.
+    function snapshot(state as object, raw as dynamic) as string
+        room = Prairie.WatchParty.parseRoom(raw)
+        if room = invalid
+            return "broken"
+        end if
+        if room.roomId <> state.roomId
+            return "ignored"
+        end if
+        if state.room <> invalid and room.generation < state.room.generation
+            return "ignored"
+        end if
+        if room.phase = "ended"
+            return "ended"
+        end if
+        state.room = room
+        state.snapshots++
+        state.freshSnapshot = true
+        state.echoedSession = room.attachedSessionId
+        return "ok"
+    end function
+
+    ' The full list, as this profile sees it.
+    sub setSuggestions(state as object, list as object)
+        state.suggestions = Prairie.WatchParty.parseSuggestions(list, state.roomId)
+        state.votesKnown = true
+    end sub
+
+    ' A broadcast list leaves out this profile's own votes, so those are kept
+    ' from the list already held. True when a full read is needed.
+    function broadcastSuggestions(state as object, list as object) as boolean
+        state.suggestionsVersion++
+        mine = {}
+        for each suggestion in state.suggestions
+            mine[suggestion.id] = suggestion.votedByMe
+        end for
+        state.suggestions = Prairie.WatchParty.parseSuggestions(list, state.roomId)
+        for each suggestion in state.suggestions
+            suggestion.votedByMe = mine[suggestion.id] = true
+        end for
+        return not state.votesKnown
+    end function
+
+    ' --- The connection.
+
+    sub socketOpened(state as object, now as double)
+        state.connected = true
+        state.connection++
+        state.openedAt = now
+        state.freshSnapshot = false
+        state.samples = []
+        state.pings = 0
+        state.pingAt = now
+        state.echoedSession = ""
+        state.refusals = 0
+    end sub
+
+    ' After a connection ends or fails to open: the wait in ms before the next
+    ' try, or -1 when it is time to give up. `spread` (0 to 1) keeps a room's
+    ' screens from all returning at once.
+    function socketClosed(state as object, now as double, spread as float) as integer
+        stable = state.connected and state.freshSnapshot and now - state.openedAt >= STABLE_MS
+        state.connected = false
+        state.pingAt = invalid
+        if stable
+            state.failures = 0
+            state.lastHealthy = now
+            return 0
+        end if
+        state.failures++
+        if state.failures >= MAX_FAILURES and now - state.lastHealthy >= RECONNECT_BUDGET_MS
+            return -1
+        end if
+        waits = [500, 1000, 2000, 5000]
+        index = state.failures - 1
+        if index > 3
+            index = 3
+        end if
+        return CInt(waits[index] * (1 + spread / 4))
+    end function
+
+    ' What a refused socket ticket means: "refresh" (read the room, then try
+    ' again), "retry", or the reason the party is over for this device.
+    function ticketRefused(state as object, status as integer) as string
+        if status = 404
+            return "notFound"
+        end if
+        if status = 409
+            return "ended"
+        end if
+        if status = 422
+            return "unauthorized"
+        end if
+        if status = 403
+            state.refusals++
+            if state.refusals > 1
+                return "unauthorized"
+            end if
+            return "refresh"
+        end if
+        return "retry"
+    end function
+
+    ' True when a clock ping is due; it then counts as sent.
+    function takePing(state as object, now as double) as boolean
+        if not state.connected or state.pingAt = invalid or now < state.pingAt
+            return false
+        end if
+        state.pings++
+        gap = PING_MS
+        if state.pings < FIRST_PINGS
+            gap = FIRST_PING_MS
+        end if
+        state.pingAt = now + gap
+        return true
+    end function
+
+    sub pong(state as object, frame as object, receivedAt as double)
+        sentAt = Prairie.PartyClock.parseIso(frame.client_sent_at)
+        serverReceivedAt = Prairie.PartyClock.parseIso(frame.server_received_at)
+        serverSentAt = Prairie.PartyClock.parseIso(frame.server_sent_at)
+        if sentAt = invalid or serverReceivedAt = invalid or serverSentAt = invalid
+            return
+        end if
+        state.samples = Prairie.PartyClock.addSample(state.samples, sentAt, serverReceivedAt, serverSentAt, receivedAt)
+    end sub
+
+    ' --- Notices.
+
+    ' What another member just did, or "" when there is nothing to say.
+    function activityNotice(state as object, frame as object) as string
+        id = Prairie.WatchParty.textOf(frame, "event_id")
+        if id <> ""
+            for each seen in state.seenActivity
+                if seen = id
+                    return ""
+                end if
+            end for
+            state.seenActivity.push(id)
+            if state.seenActivity.count() > SEEN_ACTIVITY
+                state.seenActivity.shift()
+            end if
+        end if
+        if state.room = invalid or state.room.phase <> "playing" or state.room.upNext
+            return ""
+        end if
+        name = Prairie.WatchParty.textOf(frame, "actor_name")
+        return Prairie.WatchParty.activityText(name, Prairie.WatchParty.textOf(frame, "action"))
+    end function
+
+    ' Why the server closed the room.
+    function closeReason(reason as string) as string
+        if reason = "not_found"
+            return "notFound"
+        end if
+        if reason = "ended"
+            return "ended"
+        end if
+        return "hostLeft"
+    end function
+
+    ' What PartySync needs to know at `now`.
+    function syncContext(state as object, sample as dynamic, now as double) as object
+        return {
+            now: now,
+            serverNow: Prairie.PartyClock.serverNow(state.samples, now),
+            connected: state.connected,
+            connection: state.connection,
+            echoedSession: state.echoedSession,
+            room: state.room,
+            sample: sample
+        }
+    end function
+
+end namespace

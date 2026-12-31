@@ -21,6 +21,7 @@ npx roku-deploy --host "$ROKU_HOST" --password "$ROKU_PASSWORD" --sourceDir dist
 - Include splash / poster / icon art under `src/images/` (Prairie Dusk)
 - Privacy policy URL and support contact as required by Roku developer account
 - Test connect → profile → home → library/search → detail → playback teardown on hardware
+- Test Watch Party with two devices (join by code, play/pause/seek sync) on Roku OS 16+, and its notice on older versions
 - Test Live TV empty state (no channels) and settings registry persistence across channel updates
 - AGPL source offer: point Channel Store listing / app about text at the public repo
 

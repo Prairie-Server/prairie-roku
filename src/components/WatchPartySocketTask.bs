@@ -1,0 +1,62 @@
+import "pkg:/source/lib/PartyClock.bs"
+import "pkg:/source/lib/WatchParty.bs"
+
+' One connection to a watch party's room. It ends with a single "closed"
+' event, whatever went wrong; the scene decides whether to try again.
+
+sub init()
+    m.top.functionName = "runSocket"
+end sub
+
+sub runSocket()
+    request = m.top.connectRequest
+    port = CreateObject("roMessagePort")
+    m.top.observeField("outgoing", port)
+    m.top.observeField("closeRequested", port)
+    socket = CreateObject("roWebSocket")
+    if request = invalid or socket = invalid
+        publish("closed", "")
+        return
+    end if
+    ' Set before the observer was in place, it would never be noticed.
+    if m.top.closeRequested
+        return
+    end if
+    socket.SetMessagePort(port)
+    socket.SetCertificatesFile("common:/certs/ca-bundle.crt")
+    socket.InitClientCertificates()
+    socket.SetUrl(request.url)
+    ' The ticket in here is a one-time secret: it is never logged.
+    socket.SetProtocols(request.protocols)
+    socket.Open(0)
+    while true
+        msg = wait(0, port)
+        kind = type(msg)
+        if kind = "roSGNodeEvent"
+            if msg.getField() = "closeRequested"
+                socket.Close(1000, "")
+                return
+            end if
+            socket.Send(msg.getData(), 0)
+        else if kind = "roWebSocketEvent"
+            code = msg.GetType()
+            if code = 1
+                if socket.GetSelectedProtocol() <> Prairie.WatchParty.ROOM_PROTOCOL
+                    socket.Close(1000, "")
+                    publish("closed", "")
+                    return
+                end if
+                publish("open", "")
+            else if code = 5
+                publish("text", Prairie.WatchParty.textOf(msg.GetInfo(), "Text"))
+            else if code = 2 or code = 3
+                publish("closed", "")
+                return
+            end if
+        end if
+    end while
+end sub
+
+sub publish(kind as string, text as string)
+    m.top.event = { kind: kind, text: text, receivedAt: Prairie.PartyClock.nowMs() }
+end sub

@@ -1,0 +1,222 @@
+import "pkg:/source/lib/PartyClock.bs"
+import "pkg:/source/lib/Timeline.bs"
+
+' The player inside a Watch Party. The room decides when it plays and where:
+' the viewer's play, pause and seek presses go out through partyRequest, and
+' MainScene applies the room's commands with partySetPlaying and partySeek.
+
+' A seek that never reports back counts as finished after this long.
+const PARTY_SEEK_TIMEOUT_MS = 8000
+
+' MainScene sets partyMode before the stream starts.
+sub onPartyMode()
+    if not m.top.partyMode
+        return
+    end if
+    m.partyWantsPlaying = false
+    m.partyPrimed = false
+    m.partySeekPending = false
+    m.partySeekAt = 0#
+    m.partyQueuedSeek = -1.0
+    m.partySampledAt = Prairie.PartyClock.nowMs()
+    m.video.notificationInterval = 0.25
+    m.video.seekMode = "accurate"
+    m.top.isPaused = true
+    refreshControlRow()
+end sub
+
+sub onPartyView()
+    refreshSkip()
+    paintProgress()
+    refreshStatus()
+end sub
+
+sub onPartyNotice()
+    if m.top.partyNotice.len() > 0
+        showNotice(m.top.partyNotice)
+    end if
+end sub
+
+' A room starts paused: the first frame loads silently, then waits.
+sub startPartyStream()
+    m.partyPrimed = false
+    m.partySampledAt = Prairie.PartyClock.nowMs()
+    m.video.mute = not m.partyWantsPlaying
+    m.top.isPaused = not m.partyWantsPlaying
+end sub
+
+' "playing" also follows every seek, so hold the room's choice each time.
+sub onPartyVideoState(state as string)
+    if state = "playing"
+        m.partyPrimed = true
+        endPartySeek()
+        if m.partyWantsPlaying
+            m.video.mute = false
+        else
+            m.video.control = "pause"
+        end if
+    else if state = "paused"
+        endPartySeek()
+        m.video.mute = false
+        if m.partyWantsPlaying
+            m.video.control = "resume"
+        end if
+    end if
+    m.top.isPaused = not m.partyWantsPlaying
+    if state = "playing" or state = "paused"
+        applyQueuedPartySeek()
+    end if
+end sub
+
+' The room moved while a new stream was opening.
+sub applyQueuedPartySeek()
+    if m.partyQueuedSeek < 0 or m.reanchoring or m.switching
+        return
+    end if
+    partySeek(m.partyQueuedSeek)
+end sub
+
+sub endPartySeek()
+    m.partySeekPending = false
+    m.partySampledAt = Prairie.PartyClock.nowMs()
+end sub
+
+function partySeekRunning() as boolean
+    if m.partySeekPending and Prairie.PartyClock.nowMs() - m.partySeekAt > PARTY_SEEK_TIMEOUT_MS
+        m.partySeekPending = false
+    end if
+    return m.partySeekPending
+end function
+
+' False while a seek runs and the Video node still reports the old position.
+function acceptPartyPosition(position as float) as boolean
+    if partySeekRunning() and Abs(position - m.top.positionSeconds) > 2
+        return false
+    end if
+    m.partySampledAt = Prairie.PartyClock.nowMs()
+    return true
+end function
+
+' What the room's clock needs to know about this player.
+function partySample() as object
+    state = m.video.state
+    status = "idle"
+    if m.ended
+        status = "ended"
+    else if m.reanchoring or state = "buffering"
+        status = "buffering"
+    else if state = "playing" or state = "paused"
+        status = "ready"
+    end if
+    isPlaying = state = "playing" and m.partyWantsPlaying and not m.reanchoring
+    sampledAt = m.partySampledAt
+    if not isPlaying
+        sampledAt = Prairie.PartyClock.nowMs()
+    end if
+    ' A seek waiting for its stream counts, so a newer command is compared
+    ' with where this player is going.
+    position = m.top.positionSeconds
+    if m.partyQueuedSeek >= 0
+        position = m.partyQueuedSeek
+    end if
+    reach = partyReach()
+    return {
+        position: position,
+        sampledAt: sampledAt,
+        duration: m.top.durationSeconds,
+        playWhenReady: m.partyWantsPlaying,
+        isPlaying: isPlaying,
+        status: status,
+        seekPending: partySeekRunning() or m.reanchoring,
+        reachStart: reach.first,
+        reachEnd: reach.last
+    }
+end function
+
+' The part of the title a seek reaches without a new stream (last < 0: all).
+function partyReach() as object
+    if not m.top.canReanchor
+        return { first: 0.0, last: -1.0 }
+    end if
+    timeline = mediaTimeline()
+    if timeline.canSeekAnywhere or (timeline.windowStart < 0 and timeline.windowEnd < 0)
+        return { first: timeline.origin, last: -1.0 }
+    end if
+    first = timeline.origin
+    if timeline.windowStart > first
+        first = timeline.windowStart
+    end if
+    last = timeline.windowEnd
+    if last < 0
+        last = timeline.origin + m.video.duration
+        if last < m.top.positionSeconds
+            last = m.top.positionSeconds
+        end if
+    end if
+    return { first: first, last: last }
+end function
+
+' The room moved to seconds.
+sub partySeek(seconds as float)
+    if m.reanchoring or m.switching
+        m.partyQueuedSeek = seconds
+        return
+    end if
+    m.partyQueuedSeek = -1.0
+    if m.ended
+        ' A finished Video node must start again before it can seek.
+        m.ended = false
+        m.video.control = "play"
+    end if
+    m.partySeekPending = true
+    m.partySeekAt = Prairie.PartyClock.nowMs()
+    seekMedia(seconds)
+    m.top.positionSeconds = seconds
+    onPartyView()
+end sub
+
+' The room plays or pauses.
+sub partySetPlaying(value as boolean)
+    m.partyWantsPlaying = value
+    state = m.video.state
+    if value
+        m.video.mute = false
+        if state = "paused"
+            m.video.control = "resume"
+        end if
+    else if state = "playing"
+        m.video.control = "pause"
+    end if
+    m.top.isPaused = not value
+    refreshStatus()
+    m.top.progressTick = true
+end sub
+
+' The viewer pressed play / pause.
+sub askPartyToggle()
+    if not m.top.partyMayPlayPause
+        showNotice("Only the host can play or pause")
+        return
+    end if
+    m.top.partyRequest = { kind: "playing", value: m.top.isPaused }
+end sub
+
+' False, with a notice, when a party guest may not seek.
+function maySeekHere() as boolean
+    if not m.top.partyMode or m.top.partyMaySeek
+        return true
+    end if
+    showNotice("Only the host can seek")
+    return false
+end function
+
+' The viewer picked a new position: in a party the room moves everyone.
+sub userSeek(target as float, intent as string)
+    if not m.top.partyMode
+        seekMedia(target)
+        return
+    end if
+    if maySeekHere()
+        m.top.partyRequest = { kind: "seek", seconds: target, intent: intent }
+    end if
+end sub
