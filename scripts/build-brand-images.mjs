@@ -1,8 +1,8 @@
-// Renders the channel poster (home screen icon) and splash screens in
-// src/images/ from the Prairie mark (src/images/prairie-mark.png, the same
+// Renders the channel poster (home screen icon), splash screens and loading
+// animation layers in src/images/ from the Prairie mark (src/images/prairie-mark.png, the same
 // mark the Tizen/webOS client uses). The PNGs are committed; run
 // `npm run brand-images` only after changing the mark or the layout.
-import { readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { Resvg } from "@resvg/resvg-js";
 
@@ -72,6 +72,34 @@ for (const tile of TILES) {
     .asPng();
   writeFileSync(path.join(imagesDir, tile.file), png);
   console.log(`Wrote ${tile.file} (${tile.width}x${tile.height})`);
+}
+
+// The loading animation (components/RisingSun.xml): the web app's icon as three
+// layers, so the sun can rise behind the hills. All share one 1024-unit canvas.
+const HILLS =
+  "M0 686 C110 645 210 619 308 619 C380 619 435 636 486 650 C600 636 650 662 758 707 C860 680 910 690 1024 727 V1024 H0Z";
+const LOADING_LAYERS = {
+  sky: `<rect width="1024" height="1024" rx="204.8" fill="url(#sky)"/>`,
+  sun: `<path d="M430 448 a18 18 0 0 1 28 -15 L606 536 a19 19 0 0 1 0 32 L458 671 a18 18 0 0 1 -28 -15Z" fill="#FFFFFF" fill-opacity="0.72"/>`,
+  hills: `<path d="${HILLS}" fill="#0A605D" clip-path="url(#corners)"/>`,
+};
+mkdirSync(path.join(imagesDir, "loading"), { recursive: true });
+for (const [name, art] of Object.entries(LOADING_LAYERS)) {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="144" height="144" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#9FC6E3"/>
+      <stop offset="0.2" stop-color="#B5C7CF"/>
+      <stop offset="0.36" stop-color="#D8C09A"/>
+      <stop offset="0.5" stop-color="#F4B058"/>
+      <stop offset="0.66" stop-color="#FFA420"/>
+    </linearGradient>
+    <clipPath id="corners"><rect width="1024" height="1024" rx="204.8"/></clipPath>
+  </defs>
+  ${art}
+</svg>`;
+  writeFileSync(path.join(imagesDir, "loading", `${name}.png`), new Resvg(svg).render().asPng());
+  console.log(`Wrote loading/${name}.png (144x144)`);
 }
 
 const OUTPUTS = [

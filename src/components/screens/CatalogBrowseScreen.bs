@@ -44,6 +44,7 @@ sub init()
     m.summaryLabel = m.top.findNode("summaryLabel")
     m.errorLabel = m.top.findNode("errorLabel")
     m.statusLabel = m.top.findNode("statusLabel")
+    m.loadingIcon = m.top.findNode("loadingIcon")
     m.gridClip = m.top.findNode("gridClip")
     m.grid = m.top.findNode("grid")
     m.moreButton = m.top.findNode("moreButton")
@@ -385,9 +386,8 @@ sub onStatus()
     end if
     m.summaryLabel.text = summary
     m.summaryLabel.visible = not failed
-    if loading
-        m.statusLabel.text = "Loading…"
-    else if not hasItems() and not failed and type(m.top.items) = "roArray"
+    m.loadingIcon.active = loading
+    if not loading and not hasItems() and not failed and type(m.top.items) = "roArray"
         m.statusLabel.text = emptyText()
     else
         m.statusLabel.text = ""

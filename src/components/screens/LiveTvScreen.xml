@@ -82,6 +82,7 @@
             visible="false"
         />
         <Label id="emptyLabel" text="" translation="[0, 600]" width="1920" horizAlign="center" color="0x9AA3B2FF" visible="false" />
+        <RisingSun id="loadingIcon" translation="[888, 468]" />
 
         <TopNav id="topNav" />
     </children>

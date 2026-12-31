@@ -1,0 +1,18 @@
+sub init()
+    m.top.visible = false
+    m.icon = m.top.findNode("icon")
+    m.fadeIn = m.top.findNode("fadeIn")
+    m.sunrise = m.top.findNode("sunrise")
+end sub
+
+sub onActive()
+    m.top.visible = m.top.active
+    if m.top.active
+        m.icon.opacity = 0
+        m.fadeIn.control = "start"
+        m.sunrise.control = "start"
+    else
+        m.fadeIn.control = "stop"
+        m.sunrise.control = "stop"
+    end if
+end sub
