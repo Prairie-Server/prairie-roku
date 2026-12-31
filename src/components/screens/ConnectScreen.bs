@@ -105,7 +105,7 @@ end sub
 sub paintSignInState()
     state = m.top.quickConnectState
     copy = Prairie.SignIn.stateCopy(state, m.top.quickConnectActivate)
-    m.quickConnectStatusLabel.text = copy.status
+    m.quickConnectStatusLabel.text = copy.statusText
     m.quickConnectHint.text = copy.hint
     m.quickConnectLabel.text = copy.action
     if state = "failed"

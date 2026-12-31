@@ -240,7 +240,8 @@ function recordingStatusLabel(status as string) as string
     else if key = "cancelled" or key = "canceled"
         return "Cancelled"
     end if
-    return status
+    ' An unknown code shows with spaces and a capital instead of raw.
+    return UCase(key.left(1)) + key.mid(1).replace("_", " ")
 end function
 
 ' -------------------------------------------------------------- content ----

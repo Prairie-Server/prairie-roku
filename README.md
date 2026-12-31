@@ -47,6 +47,7 @@ npx roku-deploy --host "$ROKU_HOST" --password "$ROKU_PASSWORD" --sourceDir dist
 | Command                 | Purpose                                               |
 | ----------------------- | ----------------------------------------------------- |
 | `npm run lint`          | bslint (strict rules, type annotations required)      |
+| `npm run check:ui`      | Buttons have icons, status codes have readable labels |
 | `npm run format:check`  | Prettier check (CI)                                   |
 | `npm run typecheck`     | BrighterScript compile diagnostics as errors          |
 | `npm test`              | Rooibos headless via brs-cli                          |

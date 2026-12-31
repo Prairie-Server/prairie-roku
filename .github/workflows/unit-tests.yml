@@ -39,6 +39,9 @@ jobs:
       - name: Lint (bslint)
         run: npm run lint
 
+      - name: Check button icons and status labels
+        run: npm run check:ui
+
       - name: Typecheck (BrighterScript, diagnosticLevel=error)
         run: npm run typecheck
 
