@@ -70,6 +70,7 @@
         <Label id="summaryLabel" text="" translation="[36, 117]" width="1848" color="0x9AA3B2FF" />
         <Label id="errorLabel" text="" translation="[36, 117]" width="1848" color="0xE07070FF" />
         <Label id="statusLabel" text="" translation="[0, 520]" width="1920" horizAlign="center" color="0x9AA3B2FF" />
+        <RisingSun id="loadingIcon" translation="[888, 468]" />
 
         <!-- Rows clip at itemSize: 36 px past the last card, for its 12 px inset and the focus growth. -->
         <Group id="gridClip">

@@ -17,7 +17,7 @@
         <field id="quickConnectUserCode" type="string" value="" />
         <field id="quickConnectMatchCode" type="string" value="" />
         <field id="quickConnectVerificationUri" type="string" value="" />
-        <field id="quickConnectStatus" type="string" value="" alwaysNotify="true" />
+        <field id="quickConnectMessage" type="string" value="" alwaysNotify="true" />
         <field id="openServers" type="boolean" value="false" alwaysNotify="true" />
         <function name="focusDefault" />
         <function name="serverCandidates" />

@@ -10,6 +10,7 @@ sub init()
     m.lede = m.top.findNode("lede")
     m.errorLabel = m.top.findNode("errorLabel")
     m.statusLabel = m.top.findNode("statusLabel")
+    m.loadingIcon = m.top.findNode("loadingIcon")
     m.rails = m.top.findNode("rails")
 
     m.lede.font = prairieFont(24)
@@ -89,9 +90,8 @@ sub onStatus()
     end if
     m.lede.text = lede
     m.lede.visible = lede.len() > 0
-    if loading
-        m.statusLabel.text = "Loading…"
-    else if not hasRows() and not failed and m.top.statusText.len() > 0
+    m.loadingIcon.active = loading and not hasRows()
+    if not loading and not hasRows() and not failed and m.top.statusText.len() > 0
         m.statusLabel.text = emptyText()
     else
         m.statusLabel.text = ""

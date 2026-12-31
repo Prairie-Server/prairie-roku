@@ -32,6 +32,7 @@ const ICONS = {
   protocol: "globe",
   "qr-code": "qr-code",
   refresh: "refresh-cw",
+  close: "x",
   remove: "trash-2",
   save: "save",
   scan: "radar",

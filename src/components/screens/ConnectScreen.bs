@@ -69,7 +69,7 @@ sub init()
     m.top.observeField("quickConnectUserCode", "onQuickConnectUserCode")
     m.top.observeField("quickConnectMatchCode", "onQuickConnectMatchCode")
     m.top.observeField("quickConnectVerificationUri", "onQuickConnectVerificationUri")
-    m.top.observeField("quickConnectStatus", "onQuickConnectStatus")
+    m.top.observeField("quickConnectMessage", "onQuickConnectMessage")
 end sub
 
 ' Quick Connect starts as soon as the server is known, as on Tizen/webOS.
@@ -105,7 +105,7 @@ end sub
 sub paintSignInState()
     state = m.top.quickConnectState
     copy = Prairie.SignIn.stateCopy(state, m.top.quickConnectActivate)
-    m.quickConnectStatusLabel.text = copy.status
+    m.quickConnectStatusLabel.text = copy.statusText
     m.quickConnectHint.text = copy.hint
     m.quickConnectLabel.text = copy.action
     if state = "failed"
@@ -157,9 +157,9 @@ sub onQuickConnectVerificationUri()
 end sub
 
 ' A free-text status (an address error) replaces the state's own wording.
-sub onQuickConnectStatus()
-    if m.top.quickConnectStatus.len() > 0
-        m.quickConnectStatusLabel.text = m.top.quickConnectStatus
+sub onQuickConnectMessage()
+    if m.top.quickConnectMessage.len() > 0
+        m.quickConnectStatusLabel.text = m.top.quickConnectMessage
     end if
 end sub
 

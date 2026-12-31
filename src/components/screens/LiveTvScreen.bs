@@ -6,6 +6,7 @@ sub init()
     m.colors = Prairie.Theme.colors()
     m.topNav = m.top.findNode("topNav")
     m.statusLabel = m.top.findNode("statusLabel")
+    m.loadingIcon = m.top.findNode("loadingIcon")
     m.errorLabel = m.top.findNode("errorLabel")
     m.emptyLabel = m.top.findNode("emptyLabel")
     m.channelList = m.top.findNode("channelList")
@@ -93,7 +94,7 @@ sub onStatusText()
 end sub
 
 sub onBusy()
-    if m.top.busy
+    if m.top.busy and listCount(m.lists[sectionIndex(m.top.activeSection)]) > 0
         m.statusLabel.text = "Loading…"
     end if
     paintEmpty()
@@ -138,6 +139,7 @@ sub paintEmpty()
             message = "No channels available"
         end if
     end if
+    m.loadingIcon.active = empty and m.top.busy
     m.emptyLabel.text = message
     m.emptyLabel.visible = message.len() > 0
 end sub
@@ -240,7 +242,8 @@ function recordingStatusLabel(status as string) as string
     else if key = "cancelled" or key = "canceled"
         return "Cancelled"
     end if
-    return status
+    ' An unknown code shows with spaces and a capital instead of raw.
+    return UCase(key.left(1)) + key.mid(1).replace("_", " ")
 end function
 
 ' -------------------------------------------------------------- content ----
