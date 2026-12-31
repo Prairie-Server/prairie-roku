@@ -43,7 +43,7 @@
                 <PrairieTextField id="port" width="270" hintText="Port: auto" maxTextLength="5" />
             </Group>
             <Label id="noteLabel" text="" width="768" wrap="true" color="0x9AA3B2FF" />
-            <PrairieButton id="continueButton" text="Continue" primary="true" minWidth="768" />
+            <PrairieButton id="continueButton" text="Continue" icon="arrow-right" primary="true" minWidth="768" />
         </Group>
     </children>
 </component>

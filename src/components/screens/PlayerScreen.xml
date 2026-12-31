@@ -187,7 +187,7 @@
             <Label id="upNextEyebrow" text="" translation="[27, 21]" height="27" color="0xE0A84AFF" />
             <Label id="upNextTitle" text="" translation="[27, 54]" wrap="true" maxLines="2" color="0xF3EFE6FF" />
             <PrairieButton id="upNextPlay" text="Play now" icon="skip-forward" primary="true" compact="true" />
-            <PrairieButton id="upNextCancel" text="Cancel" compact="true" />
+            <PrairieButton id="upNextCancel" text="Cancel" icon="close" compact="true" />
         </Group>
 
         <!-- Buffering quality: Auto stepped down, Down restores -->
