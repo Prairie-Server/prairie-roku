@@ -392,7 +392,7 @@ sub onQuickConnectStartRequested()
     if resolved = invalid or resolved.ok <> true
         paintSignInState("failed")
         if resolved <> invalid
-            m.screen.quickConnectStatus = resolved.message
+            m.screen.quickConnectMessage = resolved.message
         end if
         return
     end if
@@ -501,7 +501,7 @@ sub finishServerProbeFailure(message as string)
     end if
     if probe.purpose = "quickConnect"
         paintSignInState("failed")
-        m.screen.quickConnectStatus = message
+        m.screen.quickConnectMessage = message
         return
     end if
     m.screen.busy = false

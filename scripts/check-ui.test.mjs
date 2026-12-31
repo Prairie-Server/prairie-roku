@@ -25,6 +25,29 @@ test("a button made in the script needs an icon", () => {
   assert.deepEqual(names("", make('  b.icon = "play"\n')), []);
 });
 
+test("an icon set in the script has to exist", () => {
+  const xml = '<PrairieButton id="a" />';
+  const find = 'm.a = m.top.findNode("a")\n';
+  assert.deepEqual(names(xml, `${find}m.a.icon = ""`), ["a"]);
+  assert.deepEqual(names(xml, `${find}m.a.icon = "missing"`), ["a"]);
+  assert.deepEqual(names(xml, `${find}icon = "play"\nm.a.icon = icon`), []);
+  assert.deepEqual(names(xml, `${find}icon = "missing"\nm.a.icon = icon`), ["a"]);
+  assert.deepEqual(names(xml, `${find}m.a.icon = icon`), ["a"]);
+  assert.deepEqual(names("", 'b = row.createChild("PrairieButton")\nb.icon = "missing"'), ["b"]);
+  assert.deepEqual(names("", '\' b = row.createChild("PrairieButton")'), []);
+});
+
+test("only code counts as reading a status, however it is written", () => {
+  const codes = (bs) => findRawStatus(bs).map((found) => found.code);
+  assert.deepEqual(codes('label.text = "Ready" \' run.status is not shown'), []);
+  assert.deepEqual(codes('label.text = "The run.status field is missing"'), []);
+  assert.deepEqual(codes("label.text = (run.status)"), ["run.status"]);
+  assert.deepEqual(codes("label.text = UCase(run.status)"), ["run.status"]);
+  assert.deepEqual(codes("label.text = run.status.trim()"), ["run.status"]);
+  assert.deepEqual(codes("label.text = m.run.status"), ["m.run.status"]);
+  assert.deepEqual(codes("label.text = statusLabel((run.status))"), []);
+});
+
 test("a status code is not text", () => {
   const codes = (bs) => findRawStatus(bs).map((found) => found.code);
   assert.deepEqual(codes("label.text = run.status"), ["run.status"]);
